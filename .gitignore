@@ -1,14 +1,12 @@
 build/
 __pycache__/
-*.apk
 *.idsig
 *.jks
-assets/fonts/*.ttf
-assets/fonts/OFL.txt
-res/drawable-nodpi/bg_stadium.png
+*.keystore
+*.pass
+# APKs are kept only as releases, in releases/<version>/
+*.apk
+!releases/**/*.apk
+# downloaded by tools/get_fonts.sh
 boundary/assets/fonts/
 boundary-remote/assets/fonts/
-boundary/res/drawable-nodpi/
-boundary/res/drawable-xhdpi/
-boundary/res/mipmap-*/
-boundary-remote/res/mipmap-*/
