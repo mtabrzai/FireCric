@@ -3,61 +3,53 @@ package com.example.boundaryremote;
 import android.content.Context;
 import android.content.SharedPreferences;
 
-/** Remembers the last paired TV so the app auto-reconnects without the code. */
-public class PairingPrefs {
+import java.util.UUID;
 
-    public static class SavedTv {
-        public final String name;
-        public final String ip;
-        public final int port;
-        public final String code;
+/** Remembers the TV, so the code is only typed once, and this phone's own identity. */
+final class PairingPrefs {
+    private final SharedPreferences p;
 
-        public SavedTv(String name, String ip, int port, String code) {
-            this.name = name;
-            this.ip = ip;
-            this.port = port;
-            this.code = code;
+    PairingPrefs(Context c) {
+        p = c.getSharedPreferences("boundary_companion", Context.MODE_PRIVATE);
+    }
+
+    void save(String name, String host, int port, String code) {
+        SharedPreferences.Editor e = p.edit();
+        if (host == null) {
+            e.remove("name").remove("host").remove("port").remove("code");
+        } else {
+            e.putString("name", name).putString("host", host).putInt("port", port).putString("code", code);
         }
+        e.apply();
     }
 
-    private final SharedPreferences prefs;
-
-    public PairingPrefs(Context ctx) {
-        prefs = ctx.getSharedPreferences("boundary_remote", Context.MODE_PRIVATE);
+    boolean has() {
+        return p.getString("host", null) != null && p.getString("code", null) != null;
     }
 
-    public void save(SavedTv tv) {
-        prefs.edit()
-                .putString("name", tv.name)
-                .putString("ip", tv.ip)
-                .putInt("port", tv.port)
-                .putString("code", tv.code)
-                .apply();
+    String name() {
+        return p.getString("name", "Fire TV");
     }
 
-    public SavedTv load() {
-        String ip = prefs.getString("ip", null);
-        if (ip == null || ip.isEmpty()) {
-            return null;
+    String host() {
+        return p.getString("host", "");
+    }
+
+    int port() {
+        return p.getInt("port", Protocol.DEFAULT_TCP_PORT);
+    }
+
+    String code() {
+        return p.getString("code", "");
+    }
+
+    /** A random id, so the TV gives this phone its old place back after a dropout. */
+    String deviceId() {
+        String id = p.getString("id", null);
+        if (id == null) {
+            id = UUID.randomUUID().toString();
+            p.edit().putString("id", id).apply();
         }
-        return new SavedTv(
-                prefs.getString("name", "Fire TV"),
-                ip,
-                prefs.getInt("port", Protocol.DEFAULT_TCP_PORT),
-                prefs.getString("code", ""));
-    }
-
-    public void clear() {
-        prefs.edit().clear().apply();
-    }
-
-    /** Remember the player-mode choice: mode 1|2 and slot 1|2. */
-    public void saveRole(int mode, int slot) {
-        prefs.edit().putInt("mode", mode).putInt("slot", slot).apply();
-    }
-
-    /** @return int[]{mode, slot}, defaults {1, 1}. */
-    public int[] loadRole() {
-        return new int[]{prefs.getInt("mode", 1) == 2 ? 2 : 1, prefs.getInt("slot", 1) == 2 ? 2 : 1};
+        return id;
     }
 }
