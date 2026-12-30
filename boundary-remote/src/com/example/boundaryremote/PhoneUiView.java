@@ -1,470 +1,767 @@
 package com.example.boundaryremote;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 
-import java.util.Locale;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * The Figma-exact phone companion UI (v2.1), drawn on a 390x844 design canvas
- * and scaled to the physical screen. Screens: Connect (6-box pairing code),
- * Calibrate (hold-still ring), Play (live 120° hitting zone, height gauge,
- * Smart Assist toggle, giant SWING button, context-aware primary pill) and
- * Reconnect. All touch targets report through {@link Tap}.
+ * Every screen of the phone app, drawn on a 390-wide canvas. While batting your eyes are on
+ * the TV, so in play the screen is a few huge areas that can be hit without looking.
  */
 public class PhoneUiView extends View {
 
-    public interface Tap {
-        void onTap(String action);
-    }
+    static final int INK = 0xFF061614, PANEL = 0xE00C2723, LINE = 0x33F6F8EE;
+    static final int LIME = 0xFFD7FF67, WILLOW = 0xFFF6F8EE, MUTED = 0xFFB9C8C1, CORAL = 0xFFFF7A59, AMBER = 0xFFFFC93C, BLUE = 0xFF7DA3FF;
+    private static final float W = 390f, M = 24f;
+    private static final int HOLD_MS = 650;
 
-    // Figma palette
-    private static final int BG = 0xFF060F0E;
-    private static final int PANEL = 0xFF091C19;
-    private static final int PANEL2 = 0xFF132D25;
-    private static final int LIME = 0xFFD7FF67;
-    private static final int WILLOW = 0xFFF6F8EE;
-    private static final int MUTED = 0xFFAEBFB7;
-    private static final int DIV = 0xFF33463E;
-    private static final int CORAL = 0xFFFF895E;
-
-    public static final String SCREEN_CONNECT = "CONNECT";
-    public static final String SCREEN_CALIBRATE = "CALIBRATE";
-    public static final String SCREEN_PLAY = "PLAY";
-    public static final String SCREEN_RECONNECT = "RECONNECT";
-
-    private String screen = SCREEN_CONNECT;
-    private final Tap tap;
-
-    // connect screen data
-    private String tvName = "Searching…";
-    private boolean tvFound;
-    private String code = "";
-    private boolean codeError;
-    private String codeErrorText = "That code doesn't match the TV. Check the number on screen.";
-    private long errMs;
-
-    // calibrate data
-    private float calProgress;
-
-    // play data
-    private String scoreLine = "0 / 0";
-    private String overLine = "OVER 1 · PACE";
-    private String phaseHint = "";
-    private String primaryLabel = "START INNINGS";
-    private boolean primaryLime = true;
-    private float batLine, batHeight;
-    private boolean assistOn = true;
-    private String secondLabel = "PAUSE GAME";
-    private boolean hasSecond = true;
-
-    // reconnect data
-    private String savedTv = "Fire TV";
-    private String savedScore = "0 / 0";
-
-    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Brain b;
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), img = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final RectF r = new RectF();
+    private final Rect src = new Rect();
     private final Path path = new Path();
-    private Typeface reg, semi, bold;
+    private Typeface reg, med, semi, bold;
+    private Bitmap home, stance, bat;
+    private float s = 1f, ox, H = 844f;
 
-    public PhoneUiView(Context ctx, Tap t) {
-        super(ctx);
-        tap = t;
+    /** Something that can be touched: what it does and where it is. */
+    private static final class Hit {
+        final String act;
+        final float x0, y0, x1, y1;
+        final int how;
+
+        Hit(String act, float x0, float y0, float x1, float y1, int how) {
+            this.act = act;
+            this.x0 = x0;
+            this.y0 = y0;
+            this.x1 = x1;
+            this.y1 = y1;
+            this.how = how;
+        }
+
+        boolean in(float x, float y) {
+            return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+        }
+    }
+
+    private static final int ON_UP = 0, AT_ONCE = 1, HOLD = 2;
+    private List<Hit> hits = new ArrayList<Hit>();
+    private Hit down;
+    private long downAt;
+
+    public PhoneUiView(Context c, Brain brain) {
+        super(c);
+        b = brain;
         try {
-            reg = Typeface.createFromAsset(ctx.getAssets(), "fonts/Inter-Regular.ttf");
-            semi = Typeface.createFromAsset(ctx.getAssets(), "fonts/Inter-SemiBold.ttf");
-            bold = Typeface.createFromAsset(ctx.getAssets(), "fonts/Inter-Bold.ttf");
-        } catch (Exception e) {
-            reg = Typeface.SANS_SERIF;
-            semi = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
-            bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+            reg = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-Regular.ttf");
+            med = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-Medium.ttf");
+            semi = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-SemiBold.ttf");
+            bold = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-Bold.ttf");
+        } catch (RuntimeException e) {
+            reg = med = Typeface.SANS_SERIF;
+            semi = bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+        }
+        home = load(c, "img/home.jpg");
+        stance = load(c, "img/stance.jpg");
+        bat = load(c, "img/bat.jpg");
+    }
+
+    private static Bitmap load(Context c, String path) {
+        try {
+            InputStream in = c.getAssets().open(path);
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inPreferredConfig = Bitmap.Config.RGB_565;
+                return BitmapFactory.decodeStream(in, null, o);
+            } finally {
+                in.close();
+            }
+        } catch (IOException e) {
+            return null;
         }
     }
 
-    // ------------------------------------------------------------------ state
-    public void setScreen(String s) {
-        screen = s;
-        invalidate();
-    }
-
-    public void setTv(String name, boolean found) {
-        tvName = name == null || name.isEmpty() ? "Searching…" : name;
-        tvFound = found;
-        invalidate();
-    }
-
-    public void setCode(String digits, boolean error) {
-        code = digits == null ? "" : digits;
-        if (error && !codeError) {
-            errMs = android.os.SystemClock.uptimeMillis();
-        }
-        codeError = error;
-        invalidate();
-    }
-
-    /** Optional copy under the boxes while codeError (version vs code). */
-    public void setCodeError(String message) {
-        codeErrorText = message == null ? "" : message;
-        invalidate();
-    }
-
-    public void setCalProgress(float q) {
-        calProgress = Math.max(0f, Math.min(1f, q));
-        invalidate();
-    }
-
-    public void setPlayHud(String score, String over, String hint) {
-        scoreLine = score;
-        overLine = over;
-        phaseHint = hint == null ? "" : hint;
-        invalidate();
-    }
-
-    public void setPrimary(String label, boolean lime) {
-        primaryLabel = label;
-        primaryLime = lime;
-        invalidate();
-    }
-
-    public void setSecondary(String label, boolean show) {
-        secondLabel = label;
-        hasSecond = show;
-        invalidate();
-    }
-
-    public void setPose(float lineDeg, float heightNorm) {
-        batLine = lineDeg;
-        batHeight = heightNorm;
-        invalidate();
-    }
-
-    public void setAssist(boolean on) {
-        assistOn = on;
-        invalidate();
-    }
-
-    public void setSavedTv(String name, String score) {
-        savedTv = name == null ? "Fire TV" : name;
-        savedScore = score == null ? "0 / 0" : score;
-        invalidate();
-    }
-
-    public String getCurrentScreen() {
-        return screen;
-    }
-
-    public String getPrimaryLabel() {
-        return primaryLabel;
-    }
-
-    public String getSecondaryLabel() {
-        return secondLabel;
-    }
-
-    public boolean isAssistOn() {
-        return assistOn;
-    }
-
-    // ------------------------------------------------------------------ draw
+    // =====================================================================
+    // Touch
+    // =====================================================================
     @Override
-    protected void onDraw(Canvas c) {
-        c.drawColor(BG);
-        float sx = getWidth() / 390f;
-        float sy = getHeight() / 844f;
-        c.scale(sx, sy);
-        switch (screen) {
-            case SCREEN_CONNECT:
-                drawConnect(c);
-                break;
-            case SCREEN_CALIBRATE:
-                drawCalibrate(c);
-                break;
-            case SCREEN_PLAY:
-                drawPlay(c);
-                break;
-            case SCREEN_RECONNECT:
-                drawReconnect(c);
-                break;
+    public boolean onTouchEvent(MotionEvent e) {
+        int a = e.getActionMasked(), i = e.getActionIndex();
+        float x = (e.getX(i) - ox) / s, y = e.getY(i) / s;
+        if (a == MotionEvent.ACTION_DOWN || a == MotionEvent.ACTION_POINTER_DOWN) {
+            // the hand holding the "bat" may already be touching the glass, so every finger counts
+            Hit h = at(x, y);
+            if (h == null) {
+                return true;
+            }
+            if (h.how == AT_ONCE) {
+                b.tap(h.act);
+                return true;
+            }
+            down = h;
+            downAt = SystemClock.uptimeMillis();
+            invalidate();
+        } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_POINTER_UP) {
+            Hit h = down;
+            if (h != null && h.how == ON_UP && h.in(x, y)) {
+                down = null;
+                b.tap(h.act);
+            }
+            down = null;
+            invalidate();
+        } else if (a == MotionEvent.ACTION_CANCEL) {
+            down = null;
+            invalidate();
         }
+        return true;
     }
 
+    private Hit at(float x, float y) {
+        List<Hit> l = hits;
+        for (int i = l.size() - 1; i >= 0; i--) {
+            if (l.get(i).in(x, y)) {
+                return l.get(i);
+            }
+        }
+        return null;
+    }
+
+    private void hit(String act, float x, float y, float w, float h, int how) {
+        hits.add(new Hit(act, x, y, x + w, y + h, how));
+    }
+
+    private boolean pressed(String act) {
+        return down != null && down.act.equals(act);
+    }
+
+    // =====================================================================
+    // Drawing helpers
+    // =====================================================================
     private void text(Canvas c, String t, float x, float y, Typeface f, float size, int col) {
+        p.setStyle(Paint.Style.FILL);
         p.setTypeface(f);
         p.setTextSize(size);
         p.setColor(col);
         c.drawText(t, x, y, p);
     }
 
-    private void caps(Canvas c, String t, float x, float y, float size, int col) {
-        text(c, t.toUpperCase(Locale.ROOT), x, y, semi, size, col);
-    }
-
-    private void panel(Canvas c, float x, float y, float w, float h, int fill) {
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(fill);
-        r.set(x, y, x + w, y + h);
-        c.drawRoundRect(r, 16f, 16f, p);
-    }
-
-    private RectF pillRect(Canvas c, String label, float x, float y, float w, float h,
-                           boolean lime, boolean enabled) {
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(enabled ? (lime ? LIME : PANEL) : (lime ? 0x66D7FF67 : 0x66091C19));
-        r.set(x, y, x + w, y + h);
-        c.drawRoundRect(r, Math.min(28f, h / 2f), Math.min(28f, h / 2f), p);
-        textCenter(c, label, x + w / 2f, y + h / 2f + 10f, semi, 17f, lime && enabled ? BG : WILLOW);
-        return new RectF(x, y, x + w, y + h);
-    }
-
-    private void textCenter(Canvas c, String t, float cx, float y, Typeface f, float size, int col) {
+    private float width(String t, Typeface f, float size) {
         p.setTypeface(f);
         p.setTextSize(size);
+        return p.measureText(t);
+    }
+
+    private float fit(String t, Typeface f, float size, float max) {
+        float w = width(t, f, size);
+        return w > max ? size * max / w : size;
+    }
+
+    private void mid(Canvas c, String t, float x, float y, Typeface f, float size, int col) {
+        text(c, t, x - width(t, f, size) / 2f, y, f, size, col);
+    }
+
+    /** Wrapped text; returns the baseline after the last line. */
+    private float para(Canvas c, String t, float x, float y, float max, Typeface f, float size, float lead, int col, boolean centre) {
+        StringBuilder line = new StringBuilder();
+        for (String w : t.split(" ")) {
+            String next = line.length() == 0 ? w : line + " " + w;
+            if (line.length() > 0 && width(next, f, size) > max) {
+                put(c, line.toString(), x, y, f, size, col, centre);
+                y += lead;
+                line = new StringBuilder(w);
+            } else {
+                line = new StringBuilder(next);
+            }
+        }
+        put(c, line.toString(), x, y, f, size, col, centre);
+        return y + lead;
+    }
+
+    private void put(Canvas c, String t, float x, float y, Typeface f, float size, int col, boolean centre) {
+        if (centre) {
+            mid(c, t, x, y, f, size, col);
+        } else {
+            text(c, t, x, y, f, size, col);
+        }
+    }
+
+    private void box(Canvas c, float x, float y, float w, float h, float rad, int col) {
+        p.setStyle(Paint.Style.FILL);
         p.setColor(col);
-        c.drawText(t, cx - p.measureText(t) / 2f, y, p);
+        r.set(x, y, x + w, y + h);
+        c.drawRoundRect(r, rad, rad, p);
     }
 
-    // ---------------------------------------------------------------- connect
-    private void drawConnect(Canvas c) {
-        caps(c, "01 / CONNECT YOUR BAT", 24, 92, 12f, LIME);
-        text(c, "Big screen.", 24, 136, bold, 34f, WILLOW);
-        text(c, "Bigger innings.", 24, 178, bold, 34f, LIME);
-        text(c, "Find your TV on the same Wi-Fi.", 24, 212, reg, 15f, MUTED);
-
-        // TV card
-        panel(c, 24, 236, 342, 88, PANEL2);
-        caps(c, "FIRE TV", 44, 268, 11f, tvFound ? LIME : MUTED);
-        text(c, tvName, 44, 298, semi, 20f, WILLOW);
-        p.setColor(tvFound ? LIME : 0x6633463E);
-        c.drawCircle(344, 280, 8f, p);
-
-        // 6 code boxes (52x64, gap 8) starting after the label
-        caps(c, "ENTER THE CODE ON YOUR TV", 24, 372, 11f, MUTED);
-        float shake = 0f;
-        if (codeError) {
-            long dt = android.os.SystemClock.uptimeMillis() - errMs;
-            if (dt < 500) {
-                shake = (float) Math.sin(dt / 40.0) * 7f * (1f - dt / 500f);
-            }
-        }
-        float bx = 24 + shake;
-        for (int i = 0; i < 6; i++) {
-            float x = bx + i * 60;
-            boolean filled = i < code.length();
-            boolean focus = i == code.length();
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(codeError ? 0x33FF895E : (filled ? PANEL2 : PANEL));
-            r.set(x, 396, x + 52, 460);
-            c.drawRoundRect(r, 12f, 12f, p);
-            if (focus && !codeError) {
-                p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(2.5f);
-                p.setColor(LIME);
-                c.drawRoundRect(r, 12f, 12f, p);
-                p.setStyle(Paint.Style.FILL);
-            }
-            if (filled) {
-                textCenter(c, String.valueOf(code.charAt(i)), x + 26, 442, bold, 30f,
-                        codeError ? CORAL : WILLOW);
-            }
-        }
-        if (codeError) {
-            String[] lines = codeErrorText.split("\n");
-            for (int i = 0; i < lines.length; i++) {
-                text(c, lines[i], 24, 492 + i * 18, reg, 13f, CORAL);
-            }
-        }
-
-        boolean ready = tvFound && code.length() == 6;
-        pillRect(c, "CONNECT TO TV", 24, 540, 342, 56, true, ready);
-        text(c, "Need help connecting?", 24, 632, semi, 15f, MUTED);
-        text(c, "Boundary on Fire TV · protocol v3", 24, 800, reg, 12f, 0x80AEBFB7);
-    }
-
-    // --------------------------------------------------------------- calibrate
-    private void drawCalibrate(Canvas c) {
-        caps(c, "02 / SET YOUR STANCE", 24, 92, 12f, LIME);
-        text(c, "Set your stance.", 24, 136, bold, 34f, WILLOW);
-        text(c, "Hold your phone like a bat handle and keep still.", 24, 170, reg, 15f, MUTED);
-
-        // hold-still ring (162x162)
-        float cx = 195, cy = 320, rad = 81;
+    private void outline(Canvas c, float x, float y, float w, float h, float rad, float stroke, int col) {
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(10f);
-        p.setColor(DIV);
-        c.drawCircle(cx, cy, rad, p);
-        p.setStrokeWidth(10f);
-        p.setColor(LIME);
-        r.set(cx - rad, cy - rad, cx + rad, cy + rad);
-        c.drawArc(r, -90f, -90f + 360f * calProgress, false, p);
+        p.setStrokeWidth(stroke);
+        p.setColor(col);
+        r.set(x, y, x + w, y + h);
+        c.drawRoundRect(r, rad, rad, p);
         p.setStyle(Paint.Style.FILL);
-
-        // phone glyph inside the ring
-        p.setColor(WILLOW);
-        r.set(cx - 16, cy - 34, cx + 16, cy + 34);
-        c.drawRoundRect(r, 6f, 6f, p);
-        p.setColor(0x33000000);
-        c.drawCircle(cx, cy - 22, 3f, p);
-
-        caps(c, "MOTION ACCESS · " + (calProgress >= 1f ? "CALIBRATED" : "ENABLED"),
-                24, 462, 12f, LIME);
-        text(c, "Calibrating your neutral stance…", 24, 494, reg, 14f, MUTED);
-
-        pillRect(c, calProgress >= 1f ? "READY" : "CALIBRATING…", 24, 700, 342, 56,
-                true, calProgress >= 1f);
     }
 
-    // -------------------------------------------------------------------- play
-    private void drawPlay(Canvas c) {
-        // score strip
-        panel(c, 24, 24, 342, 64, PANEL2);
-        text(c, scoreLine, 40, 56, bold, 20f, WILLOW);
-        text(c, overLine, 40, 76, semi, 12f, LIME);
-
-        // hitting zone panel (120° wedge + height gauge)
-        panel(c, 24, 104, 342, 290, PANEL);
-        caps(c, "120° FORWARD HITTING ZONE", 40, 134, 11f, LIME);
-
-        float cx = 130, cy = 340, rad = 118;
+    private void dot(Canvas c, float x, float y, float rad, int col) {
         p.setStyle(Paint.Style.FILL);
-        p.setColor(0x2ED7FF67);
+        p.setColor(col);
+        c.drawCircle(x, y, rad, p);
+    }
+
+    private static int alpha(int col, float a) {
+        return col & 0xFFFFFF | (int) (Math.max(0f, Math.min(1f, a)) * (col >>> 24)) << 24;
+    }
+
+    private void button(Canvas c, String act, String label, float x, float y, float w, float h, int bg, int fg) {
+        boolean on = pressed(act);
+        box(c, x, y, w, h, h / 2f, on ? alpha(bg, 0.7f) : bg);
+        float size = fit(label, bold, h > 56 ? 18f : 16f, w - 32);
+        mid(c, label, x + w / 2, y + h / 2 + size * 0.36f, bold, size, fg);
+        hit(act, x, y, w, h, ON_UP);
+    }
+
+    private void link(Canvas c, String act, String label, float cx, float y) {
+        float w = width(label, semi, 16) + 32;
+        mid(c, label, cx, y, semi, 16, pressed(act) ? WILLOW : LIME);
+        hit(act, cx - w / 2, y - 30, w, 48, ON_UP);
+    }
+
+    /** A photo of the ground filling the screen, darkened top and bottom for the words. */
+    private void backdrop(Canvas c, Bitmap im, float dim, float top, float bottom) {
+        c.drawColor(INK);
+        float w = getWidth() / s, x0 = -ox / s;
+        if (im != null) {
+            float k = Math.max(w / im.getWidth(), H / im.getHeight());
+            float iw = w / k, ih = H / k;
+            src.set((int) ((im.getWidth() - iw) / 2), (int) ((im.getHeight() - ih) / 2), (int) ((im.getWidth() + iw) / 2), (int) ((im.getHeight() + ih) / 2));
+            r.set(x0, 0, x0 + w, H);
+            c.drawBitmap(im, src, r, img);
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(alpha(INK, dim));
+        c.drawRect(x0, 0, x0 + w, H, p);
+        p.setColor(0xFFFFFFFF);
+        if (top > 0) {
+            p.setShader(new LinearGradient(0, 0, 0, top, 0xF0061614, 0x00061614, Shader.TileMode.CLAMP));
+            c.drawRect(x0, 0, x0 + w, top, p);
+        }
+        if (bottom > 0) {
+            p.setShader(new LinearGradient(0, H - bottom, 0, H, new int[]{0x00061614, 0xE6061614, 0xFA061614}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRect(x0, H - bottom, x0 + w, H, p);
+        }
+        p.setShader(null);
+    }
+
+    private void fill(Canvas c, int col, float y0, float y1) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(col);
+        c.drawRect(-ox / s, y0, (getWidth() - ox) / s, y1, p);
+    }
+
+    private void again(long ms) {
+        postInvalidateDelayed(ms);
+    }
+
+    // =====================================================================
+    // Frame
+    // =====================================================================
+    @Override
+    protected void onDraw(Canvas c) {
+        s = Math.min(getWidth() / W, getHeight() / 700f);
+        ox = (getWidth() - W * s) / 2f;
+        H = getHeight() / s;
+        hits = new ArrayList<Hit>();
+        c.save();
+        c.translate(ox, 0);
+        c.scale(s, s);
+        switch (b.screen()) {
+            case Brain.PAIR: pair(c); break;
+            case Brain.LINKING: linking(c); break;
+            case Brain.AIM: aim(c); break;
+            case Brain.STANCE: stance(c); break;
+            case Brain.MENU: menu(c); break;
+            case Brain.LOST: lost(c); break;
+            default: play(c); break;
+        }
+        c.restore();
+    }
+
+    // --------------------------------------------------------------- pairing
+    private void pair(Canvas c) {
+        backdrop(c, home, 0.62f, 0, 0);
+        boolean manual = b.manual();
+        text(c, "Boundary", M - 2, 88, bold, 44, LIME);
+        text(c, "Your phone is the bat.", M, 114, med, 17, WILLOW);
+        float y = 138;
+        List<Brain.Tv> tvs = b.tvs();
+        if (manual) {
+            text(c, "Type the address shown on the TV", M, y + 18, semi, 17, WILLOW);
+            box(c, M, y + 34, W - 2 * M, 64, 16, PANEL);
+            outline(c, M, y + 34, W - 2 * M, 64, 16, 1.5f, b.error().isEmpty() ? LIME : CORAL);
+            String a = b.address();
+            text(c, a.isEmpty() ? "192.168.…" : a, M + 20, y + 76, bold, 28, a.isEmpty() ? 0x66F6F8EE : WILLOW);
+            y += 112;
+        } else {
+            if (tvs.isEmpty()) {
+                box(c, M, y, W - 2 * M, 64, 16, PANEL);
+                int n = (int) (SystemClock.uptimeMillis() / 350 % 3);
+                for (int i = 0; i < 3; i++) {
+                    dot(c, M + 24 + i * 12, y + 32, 4, i == n ? LIME : 0x55F6F8EE);
+                }
+                text(c, "Looking for your TV", M + 72, y + 28, semi, 16, WILLOW);
+                text(c, "Open Boundary on it. Same Wi-Fi.", M + 72, y + 49, reg, 14.5f, MUTED);
+                y += 64;
+                again(180);
+            }
+            for (int i = 0; i < Math.min(3, tvs.size()); i++) {
+                boolean on = i == b.picked();
+                float h = tvs.size() == 1 ? 64 : 50;
+                box(c, M, y, W - 2 * M, h, 16, on ? 0xF014403A : PANEL);
+                dot(c, M + 24, y + h / 2, 6, on ? LIME : 0x55F6F8EE);
+                String nm = tvs.get(i).name;
+                if (tvs.size() == 1) {
+                    text(c, nm, M + 44, y + 28, semi, fit(nm, semi, 17, 270), WILLOW);
+                    text(c, "Found on your Wi-Fi", M + 44, y + 49, reg, 14.5f, LIME);
+                } else {
+                    text(c, nm, M + 44, y + 31, semi, fit(nm, semi, 17, 270), on ? WILLOW : MUTED);
+                }
+                hit("tv:" + i, M, y, W - 2 * M, h, ON_UP);
+                y += h + 6;
+            }
+            y += 26;
+            text(c, "Type the code on your TV", M, y, semi, 17, WILLOW);
+            y += 14;
+            String code = b.code();
+            float bw = (W - 2 * M - 5 * 8 - 10) / 6f;
+            for (int i = 0; i < 6; i++) {
+                float x = M + i * (bw + 8) + (i > 2 ? 10 : 0);
+                box(c, x, y, bw, 56, 12, PANEL);
+                outline(c, x, y, bw, 56, 12, i == code.length() ? 2f : 1f, !b.error().isEmpty() ? CORAL : i == code.length() ? LIME : LINE);
+                if (i < code.length()) {
+                    mid(c, code.substring(i, i + 1), x + bw / 2, y + 40, bold, 30, WILLOW);
+                }
+            }
+            y += 56;
+        }
+        if (!b.error().isEmpty()) {
+            y = para(c, b.error(), M, y + 24, W - 2 * M, med, 15, 19, 0xFFFFB09C, false) - 14;
+        } else if (!manual && b.code().length() == 6 && tvs.isEmpty()) {
+            text(c, "It will connect as soon as the TV is found.", M, y + 24, med, 15, MUTED);
+            y += 14;
+        }
+        // number pad
+        float bottom = H - 56, gap = 8;
+        float kh = Math.min(62, (bottom - (y + 14) - 3 * gap) / 4f), kw = (W - 2 * M - 2 * gap) / 3f;
+        float ky = bottom - 4 * kh - 3 * gap;
+        String[] keys = {"1", "2", "3", "4", "5", "6", "7", "8", "9", manual ? "." : "", "0", "del"};
+        for (int i = 0; i < 12; i++) {
+            if (keys[i].isEmpty()) {
+                continue;
+            }
+            float x = M + i % 3 * (kw + gap), yy = ky + i / 3 * (kh + gap);
+            box(c, x, yy, kw, kh, 16, pressed("key:" + keys[i]) ? 0xFF2A5A50 : 0xCC14322D);
+            if (keys[i].equals("del")) {
+                backspace(c, x + kw / 2, yy + kh / 2);
+            } else {
+                mid(c, keys[i], x + kw / 2, yy + kh / 2 + 9, semi, 26, WILLOW);
+            }
+            hit("key:" + keys[i], x, yy, kw, kh, AT_ONCE);
+        }
+        if (manual) {
+            link(c, "auto", "Search instead", W * 0.27f, H - 24);
+            link(c, "address", "Use this address", W * 0.72f, H - 24);
+        } else {
+            link(c, "manual", "TV not listed? Type its address", W / 2, H - 24);
+        }
+    }
+
+    private void backspace(Canvas c, float x, float y) {
         path.reset();
-        path.moveTo(cx, cy);
-        path.arcTo(new RectF(cx - rad, cy - rad, cx + rad, cy + rad), 210f, 120f);
+        path.moveTo(x - 16, y);
+        path.lineTo(x - 7, y - 10);
+        path.lineTo(x + 14, y - 10);
+        path.lineTo(x + 14, y + 10);
+        path.lineTo(x - 7, y + 10);
         path.close();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2.2f);
+        p.setColor(WILLOW);
+        c.drawPath(path, p);
+        c.drawLine(x - 2, y - 4, x + 6, y + 4, p);
+        c.drawLine(x - 2, y + 4, x + 6, y - 4, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    private void spinner(Canvas c, float x, float y, float rad, int col) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(5);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(0x33F6F8EE);
+        c.drawCircle(x, y, rad, p);
+        p.setColor(col);
+        r.set(x - rad, y - rad, x + rad, y + rad);
+        c.drawArc(r, SystemClock.uptimeMillis() * 0.3f % 360, 90, false, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        again(16);
+    }
+
+    private void linking(Canvas c) {
+        backdrop(c, home, 0.62f, 0, 0);
+        float y = H * 0.40f;
+        spinner(c, W / 2, y, 30, LIME);
+        mid(c, "Connecting to", W / 2, y + 78, med, 17, MUTED);
+        mid(c, b.tvName(), W / 2, y + 112, bold, fit(b.tvName(), bold, 28, W - 60), WILLOW);
+        if (b.waited() > 5) {
+            para(c, "Still trying. Check that Boundary is open on the TV and that this phone is on the same Wi-Fi.", W / 2, y + 156, W - 70, med, 16, 23, WILLOW, true);
+        }
+        link(c, "other", "Use a different TV", W / 2, H - 48);
+    }
+
+    private void lost(Canvas c) {
+        backdrop(c, home, 0.74f, 0, 0);
+        float y = H * 0.36f;
+        spinner(c, W / 2, y, 30, AMBER);
+        mid(c, "Reconnecting", W / 2, y + 88, bold, 32, WILLOW);
+        para(c, "Lost touch with " + b.tvName() + ". Your match is waiting.", W / 2, y + 122, W - 70, med, 17, 24, MUTED, true);
+        if (b.waited() > 6) {
+            para(c, "Check that Boundary is still open on the TV and that both are on the same Wi-Fi.", W / 2, y + 190, W - 70, med, 16, 23, WILLOW, true);
+        }
+        link(c, "other", "Pair again", W / 2, H - 48);
+    }
+
+    // --------------------------------------------------------------- setting up the bat
+    private void aim(Canvas c) {
+        backdrop(c, home, 0.74f, 0, 0);
+        float by = H - 48 - 64, ty = by - (H > 760 ? 130 : 118);
+        // the TV, and the phone pointing at it like a remote; smaller on short screens
+        float cx = W / 2, top = Math.max(52, H * 0.10f), k = Math.min(1f, (ty - 44 - top) / 366f);
+        final float y = 0;
+        c.save();
+        c.translate(cx, top);
+        c.scale(k, k);
+        box(c, -92, y, 184, 106, 10, 0xFF0C2723);
+        outline(c, -92, y, 184, 106, 10, 3, WILLOW);
+        box(c, -34, y + 112, 68, 5, 2.5f, WILLOW);
+        mid(c, "TV", 0, y + 64, bold, 28, LIME);
+        float t = SystemClock.uptimeMillis() % 1400 / 1400f;
+        float py = y + 262;
+        for (int i = 0; i < 3; i++) {
+            float q = (t + i / 3f) % 1f, rr = 20 + 70 * q;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(4);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(alpha(LIME, (1 - q) * 0.9f));
+            r.set(-rr, py - rr, rr, py + rr);
+            c.drawArc(r, 245, 50, false, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        path.reset();                                  // phone lying flat, seen from behind
+        path.moveTo(-30, py);
+        path.lineTo(30, py);
+        path.lineTo(46, py + 104);
+        path.lineTo(-46, py + 104);
+        path.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF14403A);
         c.drawPath(path, p);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(3f);
-        p.setColor(DIV);
-        c.drawArc(new RectF(cx - rad, cy - rad, cx + rad, cy + rad), 210f, 120f, false, p);
-        p.setStyle(Paint.Style.FILL);
-
-        // bat-line needle: -60..60 maps onto the 210..330 arc
-        float ang = 270f - batLine; // 270 = straight ahead
-        double a = Math.toRadians(ang);
-        float nx = cx + (float) Math.cos(a) * (rad - 14);
-        float ny = cy + (float) Math.sin(a) * (rad - 14);
-        p.setStrokeWidth(5f);
+        p.setStrokeWidth(3);
+        p.setStrokeJoin(Paint.Join.ROUND);
         p.setColor(WILLOW);
-        c.drawLine(cx, cy, nx, ny, p);
+        c.drawPath(path, p);
         p.setStyle(Paint.Style.FILL);
+        box(c, -12, py + 7, 24, 4, 2, WILLOW);
+        c.restore();
+        again(33);
+
+        text(c, "Point your phone at the TV", M, ty, bold, fit("Point your phone at the TV", bold, 28, W - 2 * M), WILLOW);
+        if (b.aimWrong()) {
+            para(c, "Hold it flatter, like a TV remote. The top edge should face the screen.", M, ty + 30, W - 2 * M, semi, 16, 22, AMBER, false);
+        } else {
+            para(c, "Stand where you'll bat and hold it flat, like a TV remote, with the top edge facing the screen.", M, ty + 30, W - 2 * M, med, 16, 22, MUTED, false);
+        }
+        button(c, "aim", "I'M POINTING AT IT", M, by, W - 2 * M, 64, LIME, INK);
+    }
+
+    private void stance(Canvas c) {
+        backdrop(c, stance, 0.10f, 0, 330);
+        float y = H - 238;
+        text(c, "Now hold it like this bat", M, y, bold, fit("Now hold it like this bat", bold, 28, W - 2 * M), WILLOW);
+        para(c, "Top edge down to the floor. Side-on to the TV, just as you'd face a bowler.", M, y + 30, W - 2 * M, med, 16, 22, MUTED, false);
+        float cx = M + 38, cy = y + 128, q = b.settle();
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(8);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(0x44F6F8EE);
+        c.drawCircle(cx, cy, 34, p);
         p.setColor(LIME);
-        c.drawCircle(nx, ny, 7f, p);
-        textCenter(c, Math.round(batLine) + "°", cx, cy + 24, semi, 13f, MUTED);
+        r.set(cx - 34, cy - 34, cx + 34, cy + 34);
+        c.drawArc(r, -90, 360 * q, false, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        boolean low = b.bat().pointingDown();
+        text(c, low ? "Hold still…" : "Lower the phone", cx + 58, cy - 2, bold, 22, low ? LIME : WILLOW);
+        text(c, "It buzzes when the bat is ready.", cx + 58, cy + 22, med, 15, MUTED);
+        text(c, "Grip it tightly and give yourself room.", M, H - 34, semi, 15.5f, AMBER);
+        link(c, "reaim", "Back", W - M - 22, 64);
+        again(60);
+    }
 
-        // height gauge (right side of the panel)
-        float gx = 300, gy = 170, gw = 26, gh = 170;
-        p.setColor(PANEL2);
-        r.set(gx, gy, gx + gw, gy + gh);
-        c.drawRoundRect(r, 13f, 13f, p);
-        float q = (batHeight + 1f) / 2f; // 0 low .. 1 high
-        float markerY = gy + gh - 10 - q * (gh - 20);
-        p.setColor(LIME);
-        r.set(gx + 3, markerY - 12, gx + gw - 3, markerY + 12);
-        c.drawRoundRect(r, 10f, 10f, p);
-        caps(c, "HIGH · PULL", 252, gy + 14, 10f, batHeight > 0.33f ? LIME : MUTED);
-        caps(c, "MID · DRIVE", 252, gy + 88, 10f, Math.abs(batHeight) <= 0.33f ? LIME : MUTED);
-        caps(c, "LOW · YORKER", 246, gy + 166, 10f, batHeight < -0.33f ? LIME : MUTED);
-        text(c, "Swing through the ball", 40, 374, reg, 13f, MUTED);
+    // --------------------------------------------------------------- menu
+    private void badge(Canvas c, float x, float y) {
+        int n = b.player();
+        box(c, x, y, 44, 30, 9, n == 1 ? LIME : BLUE);
+        mid(c, "P" + n, x + 22, y + 21, bold, 17, INK);
+    }
 
-        // Smart Assist row
-        panel(c, 24, 412, 342, 48, PANEL);
-        caps(c, "SMART ASSIST", 40, 442, 12f, MUTED);
-        p.setColor(assistOn ? LIME : DIV);
-        r.set(312, 426, 350, 446);
-        c.drawRoundRect(r, 10f, 10f, p);
-        p.setColor(assistOn ? BG : MUTED);
-        c.drawCircle(assistOn ? 340f : 322f, 436, 7f, p);
-
-        if (!phaseHint.isEmpty()) {
-            text(c, phaseHint, 24, 500, med2(), 14f, MUTED);
-        }
-
-        // giant primary pill (thumb zone) + secondary row
-        pillRect(c, primaryLabel, 24, 660, 342, 96, primaryLime, true);
-        if (hasSecond) {
-            pillRect(c, secondLabel, 24, 772, 342, 52, false, true);
+    private void menu(Canvas c) {
+        backdrop(c, home, 0.70f, 0, 0);
+        boolean two = b.get("players").equals("2");
+        badge(c, M, 48);
+        text(c, "Player " + b.player(), M + 56, 69, semi, 17, WILLOW);
+        String tv = b.tvName();
+        float ts = fit(tv, med, 15, 170);
+        text(c, tv, W - M - width(tv, med, ts), 69, med, ts, LIME);
+        float spare = Math.max(0, H - 700), y = 118 + spare * 0.12f;
+        text(c, "Chase the target", M, y, bold, 32, WILLOW);
+        String sub = !b.hasMotion() ? "This phone can't sense movement. Bat with the TV remote and call the runs here."
+                : two ? "Two players, batting together as partners." : "Playing alone. A friend can join with the same code.";
+        float end = para(c, sub, M, y + 25, W - 2 * M, med, 15.5f, 20, MUTED, false);
+        y = end + 6 + spare * 0.05f;
+        float step = 74 + Math.min(12, spare * 0.07f);
+        seg(c, "Overs", "overs", new String[]{"2", "5", "10"}, new String[]{"2", "5", "10"}, y);
+        seg(c, "Bowling", "level", new String[]{"0", "1", "2"}, new String[]{"Easy", "Medium", "Hard"}, y + step);
+        seg(c, "Running", "run", new String[]{"auto", "manual"}, new String[]{"Auto", "I tap to run"}, y + step * 2);
+        seg(c, "Timing help", "assist", new String[]{"1", "0"}, new String[]{"On", "Off"}, y + step * 3);
+        seg(c, "You bat", "hand", new String[]{"R", "L"}, new String[]{"Right-handed", "Left-handed"}, y + step * 4);
+        float by = Math.min(H - 60 - 64, y + step * 5 + 8 + spare * 0.2f);
+        button(c, "start", "START THE CHASE", M, by, W - 2 * M, 60, LIME, INK);
+        if (b.hasMotion()) {
+            link(c, "reaim", "Set up the bat again", W * 0.29f, H - 24);
+            link(c, "other", "Change TV", W * 0.80f, H - 24);
+        } else {
+            link(c, "other", "Change TV", W / 2, H - 24);
         }
     }
 
-    private Typeface med2() {
-        return reg;
+    private void seg(Canvas c, String label, String key, String[] vals, String[] names, float y) {
+        text(c, label, M, y + 12, semi, 14.5f, MUTED);
+        float x = M, w = W - 2 * M, h = 44, yy = y + 20, each = w / vals.length;
+        box(c, x, yy, w, h, 14, PANEL);
+        String now = b.get("set_" + key);
+        for (int i = 0; i < vals.length; i++) {
+            boolean on = vals[i].equals(now);
+            if (on) {
+                box(c, x + each * i + 3, yy + 3, each - 6, h - 6, 11, LIME);
+            }
+            mid(c, names[i], x + each * (i + 0.5f), yy + h / 2 + 6, on ? bold : semi, 16.5f, on ? INK : WILLOW);
+            hit("set:" + key + ":" + vals[i], x + each * i, yy - 2, each, h + 4, ON_UP);
+        }
     }
 
-    // --------------------------------------------------------------- reconnect
-    private void drawReconnect(Canvas c) {
-        caps(c, "RECONNECT", 24, 92, 12f, CORAL);
-        text(c, "Let's reconnect.", 24, 136, bold, 34f, WILLOW);
-        text(c, "Your TV is still waiting for you.", 24, 170, reg, 15f, MUTED);
-
-        panel(c, 24, 210, 342, 108, PANEL2);
-        caps(c, "LAST SCORE", 44, 242, 11f, MUTED);
-        text(c, "YOU " + savedScore, 44, 286, bold, 30f, WILLOW);
-
-        text(c, "1.  Check Wi-Fi is on, on both devices.", 24, 366, reg, 14f, MUTED);
-        text(c, "2.  Keep the Boundary app open on the TV.", 24, 396, reg, 14f, MUTED);
-        text(c, "3.  We retry automatically every few seconds.", 24, 426, reg, 14f, MUTED);
-
-        pillRect(c, "RECONNECT TO " + savedTv.toUpperCase(Locale.ROOT), 24, 620, 342, 56, true, true);
-        pillRect(c, "PAIR A DIFFERENT TV", 24, 692, 342, 52, false, true);
+    // --------------------------------------------------------------- in the match
+    private void scoreRow(Canvas c) {
+        badge(c, M, 48);
+        text(c, b.get("score"), M + 58, 74, bold, 30, WILLOW);
+        String n = "Need " + b.get("need") + " off " + b.get("left");
+        text(c, n, W - M - width(n, semi, 18), 71, semi, 18, LIME);
     }
 
-    // ------------------------------------------------------------------- taps
-    @Override
-    public boolean onTouchEvent(MotionEvent e) {
-        if (e.getAction() != MotionEvent.ACTION_DOWN) {
-            return true;
+    private void play(Canvas c) {
+        String sc = b.get("screen");
+        boolean strike = b.is("strike");
+        if (sc.equals("INPLAY")) {
+            if (b.get("set_run").equals("manual")) {
+                running(c);
+            } else {
+                watching(c);
+            }
+            return;
         }
-        float x = e.getX() / (getWidth() / 390f);
-        float y = e.getY() / (getHeight() / 844f);
-        String action = hit(x, y);
-        if (action != null && tap != null) {
-            tap.onTap(action);
+        if (sc.equals("PAUSED")) {
+            paused(c);
+            return;
         }
-        return true;
+        if (sc.equals("FINISHED")) {
+            finished(c);
+            return;
+        }
+        if (sc.equals("DEAD")) {
+            result(c);
+            return;
+        }
+        backdrop(c, bat, 0.84f, 0, 0);
+        float y = H * 0.38f;
+        if (sc.equals("INTRO")) {
+            mid(c, "THE TARGET", W / 2, y, bold, 18, LIME);
+            mid(c, b.get("target"), W / 2, y + 124, bold, 130, WILLOW);
+            para(c, b.get("detail"), W / 2, y + 172, W - 70, med, 18, 26, MUTED, true);
+            return;
+        }
+        scoreRow(c);
+        if (sc.equals("BREAK")) {
+            mid(c, "END OF THE OVER", W / 2, y, bold, 18, LIME);
+            mid(c, b.get("headline"), W / 2, y + 54, bold, fit(b.get("headline"), bold, 40, W - 40), WILLOW);
+            para(c, b.get("detail"), W / 2, y + 92, W - 70, med, 17, 25, MUTED, true);
+            return;
+        }
+        boolean two = b.get("players").equals("2");
+        String chip = strike ? "ON STRIKE" : "AT THE OTHER END";
+        float cw = width(chip, bold, 16) + 32;
+        box(c, W / 2 - cw / 2, y - 62, cw, 36, 18, strike ? LIME : BLUE);
+        mid(c, chip, W / 2, y - 38, bold, 16, INK);
+        String big, small;
+        if (!b.hasMotion() && strike) {
+            big = "Bat with the remote";
+            small = "Aim with the arrows on the TV remote and press OK to swing.";
+        } else if (strike && b.is("stance")) {
+            big = "Bat down";
+            small = "Hold the phone down like a bat. The bowler is waiting for you.";
+        } else if (strike) {
+            big = sc.equals("BOWLING") ? "Watch the ball" : "Eyes on the TV";
+            small = b.get("bowler").isEmpty() ? "Swing as it reaches you." : b.get("bowler") + ". Swing as it reaches you.";
+        } else {
+            big = "Be ready to run";
+            small = (two ? "Your partner is facing. " : "") + (b.get("set_run").equals("manual") ? "Either of you can call the run." : "The batters run by themselves.");
+        }
+        mid(c, big, W / 2, y + 34, bold, fit(big, bold, 46, W - 40), WILLOW);
+        para(c, small, W / 2, y + 74, W - 70, med, 18, 26, MUTED, true);
+        holdToPause(c);
     }
 
-    private String hit(float x, float y) {
-        if (SCREEN_CONNECT.equals(screen)) {
-            if (y >= 396 && y <= 460 && x >= 24 && x <= 384) {
-                return "codeBoxes";
+    private void holdToPause(Canvas c) {
+        float w = 200, h = 54, x = W / 2 - w / 2, y = H - 48 - h;
+        boolean on = pressed("pause");
+        float q = on ? Math.min(1f, (SystemClock.uptimeMillis() - downAt) / (float) HOLD_MS) : 0;
+        box(c, x, y, w, h, h / 2, PANEL);
+        if (q > 0) {
+            c.save();
+            c.clipRect(x, y, x + w * q, y + h);
+            box(c, x, y, w, h, h / 2, 0xFF2F6A5E);
+            c.restore();
+            if (q >= 1f) {
+                down = null;
+                b.tap("pause");
             }
-            if (y >= 236 && y <= 324 && x >= 24 && x <= 366) {
-                return "tvCard";
-            }
-            if (y >= 540 && y <= 596 && x >= 24 && x <= 366) {
-                return tvFound && code.length() == 6 ? "connect" : "connectDisabled";
-            }
-            if (y >= 616 && y <= 648 && x >= 24 && x <= 260) {
-                return "help";
-            }
-        } else if (SCREEN_CALIBRATE.equals(screen)) {
-            if (y >= 700 && y <= 756 && x >= 24 && x <= 366 && calProgress >= 1f) {
-                return "calibrated";
-            }
-        } else if (SCREEN_PLAY.equals(screen)) {
-            if (y >= 412 && y <= 460 && x >= 240 && x <= 366) {
-                return "assist";
-            }
-            if (y >= 660 && y <= 756 && x >= 24 && x <= 366) {
-                return "primary";
-            }
-            if (hasSecond && y >= 772 && y <= 824 && x >= 24 && x <= 366) {
-                return "second";
-            }
-        } else if (SCREEN_RECONNECT.equals(screen)) {
-            if (y >= 620 && y <= 676 && x >= 24 && x <= 366) {
-                return "reconnectNow";
-            }
-            if (y >= 692 && y <= 744 && x >= 24 && x <= 366) {
-                return "differentTv";
-            }
+            again(16);
         }
-        return null;
+        mid(c, "Hold to pause", W / 2, y + 33, semi, 16.5f, WILLOW);
+        hit("pause", x, y, w, h, HOLD);
+    }
+
+    /** Manual running: the whole phone is two buttons. */
+    private void running(Canvas c) {
+        String hint = b.get("hint");
+        boolean run = b.is("canrun"), back = b.is("canback"), going = b.is("running"), more = b.is("queued");
+        boolean safe = hint.equals("safe"), risky = hint.equals("risky");
+        int bg = !run ? 0xFF14322D : safe ? LIME : risky ? AMBER : hint.equals("air") ? BLUE : CORAL;
+        int fg = run ? INK : MUTED;
+        float split = H * 0.30f;
+        c.drawColor(INK);
+        fill(c, back ? 0xFF7A2A1C : 0xFF0C2723, 0, split - 4);
+        fill(c, bg, split + 4, H);
+        mid(c, "GO BACK", W / 2, split * 0.5f + 26, bold, 40, back ? WILLOW : 0x55F6F8EE);
+        mid(c, back ? "Before you cross" : going ? "Too late to turn" : " ", W / 2, split * 0.5f + 52, med, 16, back ? WILLOW : MUTED);
+        float cy = split + (H - split) * 0.48f;
+        String label = more ? "ONE MORE!" : going ? "AGAIN" : "RUN";
+        mid(c, label, W / 2, cy + 30, bold, fit(label, bold, 116, W - 48), fg);
+        String say = !run ? (more ? "Called. Keep going!" : "Nothing to run for") : going ? (safe ? "There's another in it" : risky ? "Another would be tight" : "Settle for this one")
+                : hint.equals("air") ? "In the air! Wait…" : safe ? "It's there" : risky ? "Risky" : "Stay home";
+        mid(c, say, W / 2, cy + 78, bold, 24, fg);
+        int n = (int) num(b.get("ran"));
+        if (n > 0) {
+            mid(c, n == 1 ? "1 run so far" : n + " runs so far", W / 2, cy + 112, semi, 18, fg);
+        }
+        mid(c, "or press volume up", W / 2, H - 40, semi, 15, alpha(fg, 0.75f));
+        hit("back", -ox / s, 0, getWidth() / s, split, AT_ONCE);
+        hit("run", -ox / s, split, getWidth() / s, H - split, AT_ONCE);
+    }
+
+    private static double num(String v) {
+        try {
+            return Double.parseDouble(v);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private void watching(Canvas c) {
+        backdrop(c, bat, 0.84f, 0, 0);
+        scoreRow(c);
+        float y = H * 0.40f;
+        boolean going = b.is("running");
+        String shot = b.get("shot");
+        if (!shot.isEmpty()) {
+            mid(c, shot, W / 2, y - 36, bold, fit(shot, bold, 20, W - 60), LIME);
+        }
+        String big = going ? "Running!" : b.get("hint").equals("air") ? "In the air!" : "In play";
+        mid(c, big, W / 2, y + 26, bold, 52, WILLOW);
+        int n = (int) num(b.get("ran"));
+        mid(c, n == 0 ? "The batters judge the run" : n == 1 ? "1 run" : n + " runs", W / 2, y + 66, med, 18, MUTED);
+    }
+
+    private void result(Canvas c) {
+        backdrop(c, bat, 0.84f, 0, 0);
+        scoreRow(c);
+        String v = b.get("symbol");
+        boolean out = v.equals("W"), four = v.equals("4"), six = v.equals("6");
+        float y = H * 0.36f;
+        dot(c, W / 2, y, 88, out ? CORAL : four || six ? LIME : v.equals("0") ? 0xFF14322D : WILLOW);
+        mid(c, v.equals("0") ? "•" : v, W / 2, y + 40, bold, 112, v.equals("0") ? MUTED : INK);
+        String h = b.get("headline");
+        mid(c, h, W / 2, y + 146, bold, fit(h, bold, 40, W - 40), out ? 0xFFFFB09C : WILLOW);
+        float e = para(c, b.get("detail"), W / 2, y + 180, W - 60, med, 17.5f, 25, MUTED, true);
+        String t = b.get("timing");
+        if (!t.isEmpty() && !t.equals("SOLID") && !h.equals("RUN OUT")) {
+            boolean good = t.equals("PERFECT") || t.equals("GOOD");
+            String say = good ? t.charAt(0) + t.substring(1).toLowerCase(java.util.Locale.US) + " timing" : t.equals("EARLY") ? "Swing a touch later" : "Swing a touch sooner";
+            mid(c, say, W / 2, e + 14, semi, 17.5f, good ? LIME : AMBER);
+        }
+        holdToPause(c);
+    }
+
+    private void paused(Canvas c) {
+        backdrop(c, home, 0.74f, 0, 0);
+        scoreRow(c);
+        float y = H * 0.32f;
+        text(c, "Paused", M, y, bold, 44, WILLOW);
+        para(c, "If a ball was on its way, it will be bowled again.", M, y + 34, W - 2 * M, med, 17, 24, MUTED, false);
+        float by = H - 48 - 60;
+        button(c, "lobby", "LEAVE THE MATCH", M, by, W - 2 * M, 60, 0xFF14322D, WILLOW);
+        by -= 74;
+        if (b.hasMotion()) {
+            button(c, "reaim", "SET UP THE BAT AGAIN", M, by, W - 2 * M, 60, 0xFF14322D, WILLOW);
+            by -= 74;
+        }
+        button(c, "resume", "RESUME", M, by, W - 2 * M, 60, LIME, INK);
+    }
+
+    private void finished(Canvas c) {
+        backdrop(c, home, 0.66f, 0, 0);
+        String h = b.get("headline");
+        boolean won = h.equals("YOU WIN");
+        float y = H * 0.34f;
+        text(c, b.get("score") + "  chasing " + b.get("target"), M, y - 62, semi, 19, won ? LIME : 0xFFFFB09C);
+        text(c, h, M - 2, y, bold, fit(h, bold, 64, W - 2 * M), WILLOW);
+        para(c, b.get("detail"), M, y + 38, W - 2 * M, med, 18, 26, MUTED, false);
+        float by = H - 48 - 60;
+        button(c, "lobby", "CHANGE SETTINGS", M, by, W - 2 * M, 60, 0xFF14322D, WILLOW);
+        button(c, "again", "PLAY AGAIN", M, by - 74, W - 2 * M, 60, LIME, INK);
     }
 }

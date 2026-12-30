@@ -2,861 +2,808 @@ package com.example.boundary;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.view.View;
+
+import com.example.boundary.game.BallPath;
+import com.example.boundary.game.Batter;
+import com.example.boundary.game.Delivery;
+import com.example.boundary.game.Field;
+import com.example.boundary.game.Fielder;
+import com.example.boundary.game.Match;
+import com.example.boundary.game.Shot;
 
 import java.util.List;
 import java.util.Locale;
 
 /**
- * The Figma-exact TV overlay for Boundary v3.1.
- *
- * Drawn on a 1920x1080 design canvas (Figma px == canvas px, the canvas is
- * scaled to the physical screen). Uses the Inter family from assets and the
- * exact Figma palette: deep green-black #060F0E, panels #091C19/#132D25,
- * lime #D7FF67, willow #F6F8EE, muted #AEBFB7, dividers #33463E, coral
- * #FF895E, ball #F15D4D. Screens: lobby with the 6-digit code, in-play top
- * and bottom bars with delivery tags, the shot-breakdown result with the
- * 120° forward field, dot / wicket with the YOUR SWING timing meter, the
- * innings wrap, and the game-paused dialog. Pills are D-pad focusable with
- * a willow focus ring. If OpenGL is unavailable this view also renders a
- * clean procedural 2D pitch fallback (field2D) beneath the HUD.
+ * Everything drawn over the 3D scene, on a 1920x1080 design canvas: the score, the chase, the
+ * live field map (top right), shot results, menus and the end-of-match wagon wheel.
+ * Text never goes below 24 px so it can be read from the sofa.
  */
 public class HudView extends View {
 
-    // ---- Figma palette -----------------------------------------------------
-    private static final int BG = 0xFF060F0E;
-    private static final int PANEL = 0xFF091C19;
-    private static final int PANEL2 = 0xFF132D25;
-    private static final int LIME = 0xFFD7FF67;
-    private static final int WILLOW = 0xFFF6F8EE;
-    private static final int MUTED = 0xFFAEBFB7;
-    private static final int DIV = 0xFF33463E;
-    private static final int CORAL = 0xFFFF895E;
-    private static final int BALLRED = 0xFFF15D4D;
+    static final int INK = 0xFF061614, PANEL = 0xE6071C1A, PANEL_SOLID = 0xF5071C1A, LINE = 0x33F6F8EE;
+    static final int LIME = 0xFFD7FF67, WILLOW = 0xFFF6F8EE, MUTED = 0xFFAEBFB7, CORAL = 0xFFFF7A59, AMBER = 0xFFFFC93C, BLUE = 0xFF5B8CFF;
 
-    // translucent variants (alpha from the Figma frames)
-    private static final int SCRIM = 0x92091C19;      // rgba(9,28,25,0.57)
-    private static final int PANEL_A = 0xF5091C19;    // rgba(9,28,25,0.96)
-    private static final int TOP_BAR = 0xB3091C19;    // 70%
-    private static final int BOT_BAR = 0xE0091C19;    // 88%
+    /** What the lobby and overlays need to know about the phones. */
+    public interface Phones {
+        String phoneName(int slot);
+    }
 
-    private BoundaryModel model;
-    private String phoneName;      // null when no bat is connected
-    private String pairingCode = "000000";
-    private String tvName = "Fire TV";
-    private boolean field2D;        // 2D fallback when GL is unavailable
-    private String demo;            // debug state override
-    private long clockMs;
-
-    // focus management for D-pad pills
-    private int focus = 0;
+    private final Match m;
+    private Phones phones;
+    private String code = "··· ···", tvName = "", address = "";
+    private String lostPlayer = "";
+    private boolean loading = true, flatView;
+    private boolean remotePlay;
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
     private final Path path = new Path();
     private Typeface reg, med, semi, bold;
+    private int focus;
+    private Match.Phase lastPhase;
+    private boolean lastPaused;
+    private long shownAt;
+    private float aimDeg;
+    private boolean aimLoft;
 
-    public HudView(Context ctx) {
-        super(ctx);
-        setLayerType(LAYER_TYPE_SOFTWARE, null);
-        loadFonts(ctx);
-    }
-
-    private void loadFonts(Context ctx) {
+    public HudView(Context c, Match match) {
+        super(c);
+        m = match;
         try {
-            reg = Typeface.createFromAsset(ctx.getAssets(), "fonts/Inter-Regular.ttf");
-            med = Typeface.createFromAsset(ctx.getAssets(), "fonts/Inter-Medium.ttf");
-            semi = Typeface.createFromAsset(ctx.getAssets(), "fonts/Inter-SemiBold.ttf");
-            bold = Typeface.createFromAsset(ctx.getAssets(), "fonts/Inter-Bold.ttf");
-        } catch (Exception e) {
-            reg = med = semi = bold = null;
-        }
-        if (reg == null) {
-            reg = Typeface.SANS_SERIF;
-            med = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL);
-            semi = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
-            bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
+            reg = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-Regular.ttf");
+            med = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-Medium.ttf");
+            semi = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-SemiBold.ttf");
+            bold = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-Bold.ttf");
+        } catch (RuntimeException e) {
+            reg = med = Typeface.SANS_SERIF;
+            semi = bold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD);
         }
     }
 
-    public void setModel(BoundaryModel m) {
-        model = m;
+    public void setPhones(Phones ph) {
+        phones = ph;
     }
 
-    public void setPhone(String name) {
-        phoneName = name;
+    public void setPairing(String c, String tv) {
+        code = c;
+        tvName = tv;
     }
 
-    public void setPairing(String code, String tv) {
-        if (code != null) {
-            pairingCode = code;
-        }
-        if (tv != null) {
-            tvName = tv;
-        }
+    /** Shown small beside the code, for networks where the phone cannot find the TV by itself. */
+    public void setAddress(String ip) {
+        address = ip == null ? "" : ip;
     }
 
-    public void setField2D(boolean b) {
-        field2D = b;
+    public void setLoading(boolean on) {
+        loading = on;
+        postInvalidate();
     }
 
-    public void setDemo(String state) {
-        demo = state;
+    /** No OpenGL: play on a large top-down map instead. */
+    public void setFlatView(boolean on) {
+        flatView = on;
     }
 
-    /** Pills available on the current screen; see pillAction(). */
-    public int pillCount() {
-        String s = screen();
-        if (s.equals("lobby")) {
-            return 1;                       // START INNINGS (once a bat is paired)
-        }
-        if (s.equals("result")) {
-            return 1;                       // NEXT DELIVERY
-        }
-        if (s.equals("gameover")) {
-            return 2;                       // PLAY AGAIN / BACK TO LOBBY
-        }
-        if (s.equals("paused")) {
-            return 2;                       // RESUME / BACK TO LOBBY
-        }
-        return 0;
+    /** Name of the player whose phone dropped out, or "" when everyone is here. */
+    public void setLostPlayer(String s) {
+        lostPlayer = s;
     }
 
-    public String pillAction(int i) {
-        String s = screen();
-        if (s.equals("lobby")) {
-            return "start";
-        }
-        if (s.equals("result")) {
-            return "next";
-        }
-        if (s.equals("gameover")) {
-            return i == 0 ? "again" : "lobby";
-        }
-        if (s.equals("paused")) {
-            return i == 0 ? "resume" : "lobby";
-        }
-        return "";
+    /** Shows the aiming arrow while playing with the TV remote. */
+    public void setRemoteAim(boolean on, float deg, boolean loft) {
+        remotePlay = on;
+        aimDeg = deg;
+        aimLoft = loft;
     }
 
-    public void focusNext() {
-        int n = pillCount();
-        if (n > 0) {
-            focus = (focus + 1) % n;
-            invalidate();
-        }
-    }
+    // =====================================================================
+    // Menus (D-pad)
+    // =====================================================================
+    private static final int START = 0, OVERS = 1, LEVEL = 2, RUN = 3, HELP = 4, HAND1 = 5, HAND2 = 6;
 
-    public void focusPrev() {
-        int n = pillCount();
-        if (n > 0) {
-            focus = (focus + n - 1) % n;
-            invalidate();
+    private String[] items() {
+        if (m.isPaused()) {
+            return lostPlayer.isEmpty() ? new String[]{"resume", "lobby"}
+                    : m.players() == 2 ? new String[]{"solo", "lobby"} : new String[]{"remote", "lobby"};
         }
-    }
-
-    public void resetFocus() {
-        focus = 0;
-    }
-
-    /** Index of the currently focused pill (for OK on the remote). */
-    public int focusIndex() {
-        return focus;
-    }
-
-    /** Current screen key from the model phase (or the debug demo state). */
-    private String screen() {
-        if (demo != null) {
-            if (demo.equals("LOBBY")) {
-                return "lobby";
-            }
-            if (demo.equals("FACE") || demo.equals("DELIVERY")) {
-                return "play";
-            }
-            if (demo.equals("FLIGHT") || demo.equals("SIX") || demo.equals("DOT")
-                    || demo.equals("CAUGHT")) {
-                return "result";
-            }
-            if (demo.equals("INNINGS")) {
-                return "gameover";
-            }
-            if (demo.equals("PAUSED")) {
-                return "paused";
-            }
-        }
-        if (model == null) {
-            return "lobby";
-        }
-        BoundaryModel.Phase ph = model.getPhase();
-        switch (ph) {
+        switch (m.phase()) {
             case LOBBY:
-            case READY:
-                return "lobby";
-            case RUNUP:
-            case BOWLING:
-            case FLYING:
-            case BOWLED:
-                return "play";
-            case RESULT:
-                return "result";
-            case GAME_OVER:
-                return "gameover";
-            case PAUSED:
+                return m.players() == 2 ? new String[]{"start", "overs", "level", "run", "assist", "hand0", "hand1"}
+                        : new String[]{"start", "overs", "level", "run", "assist", "hand0"};
+            case FINISHED:
+                return new String[]{"again", "lobby"};
             default:
-                return "paused";
+                return new String[0];
         }
     }
 
+    public boolean hasMenu() {
+        return items().length > 0;
+    }
+
+    public void move(int d) {
+        int n = items().length;
+        if (n > 0) {
+            focus = (focus + d + n) % n;
+            postInvalidate();
+        }
+    }
+
+    public String focused() {
+        String[] it = items();
+        return it.length == 0 ? "" : it[Math.min(focus, it.length - 1)];
+    }
+
+    private void track() {
+        Match.Phase ph = m.phase();
+        if (ph != lastPhase || m.isPaused() != lastPaused) {
+            boolean menu = ph == Match.Phase.LOBBY || ph == Match.Phase.FINISHED || m.isPaused();
+            if (menu) {
+                focus = 0;
+            }
+            lastPhase = ph;
+            lastPaused = m.isPaused();
+            shownAt = android.os.SystemClock.uptimeMillis();
+        }
+    }
+
+    // =====================================================================
+    // Drawing helpers
+    // =====================================================================
+    private void text(Canvas c, String s, float x, float y, Typeface f, float size, int col) {
+        p.setStyle(Paint.Style.FILL);
+        p.setTypeface(f);
+        p.setTextSize(size);
+        p.setColor(col);
+        c.drawText(s, x, y, p);
+    }
+
+    private float width(String s, Typeface f, float size) {
+        p.setTypeface(f);
+        p.setTextSize(size);
+        return p.measureText(s);
+    }
+
+    private void mid(Canvas c, String s, float x, float y, Typeface f, float size, int col) {
+        text(c, s, x - width(s, f, size) / 2f, y, f, size, col);
+    }
+
+    private void right(Canvas c, String s, float x, float y, Typeface f, float size, int col) {
+        text(c, s, x - width(s, f, size), y, f, size, col);
+    }
+
+    /** Shrinks text to fit a width. */
+    private float fit(String s, Typeface f, float size, float max) {
+        float w = width(s, f, size);
+        return w > max ? size * max / w : size;
+    }
+
+    private void box(Canvas c, float x, float y, float w, float h, float rad, int col) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(col);
+        r.set(x, y, x + w, y + h);
+        c.drawRoundRect(r, rad, rad, p);
+    }
+
+    private void outline(Canvas c, float x, float y, float w, float h, float rad, float stroke, int col) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(stroke);
+        p.setColor(col);
+        r.set(x, y, x + w, y + h);
+        c.drawRoundRect(r, rad, rad, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    private void dot(Canvas c, float x, float y, float rad, int col) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(col);
+        c.drawCircle(x, y, rad, p);
+    }
+
+    private static int alpha(int col, float a) {
+        return col & 0xFFFFFF | (int) (Math.max(0f, Math.min(1f, a)) * (col >>> 24)) << 24;
+    }
+
+    private static float ss(float a, float b, float v) {
+        float t = Math.max(0f, Math.min(1f, (v - a) / (b - a)));
+        return t * t * (3f - 2f * t);
+    }
+
+    private void button(Canvas c, String s, float x, float y, float w, boolean primary, boolean on) {
+        box(c, x, y, w, 84, 42, primary ? LIME : 0xFF14322D);
+        if (on) {
+            outline(c, x - 8, y - 8, w + 16, 100, 50, 6, WILLOW);
+        }
+        mid(c, s, x + w / 2, y + 54, bold, 32, primary ? INK : WILLOW);
+    }
+
+    // =====================================================================
+    // Frame
+    // =====================================================================
     @Override
     protected void onDraw(Canvas c) {
-        clockMs = android.os.SystemClock.uptimeMillis();
-        float sx = getWidth() / 1920f;
-        float sy = getHeight() / 1080f;
+        track();
+        float s = Math.min(getWidth() / 1920f, getHeight() / 1080f);
         c.save();
-        c.scale(sx, sy);
-
-        String s = screen();
-        if (field2D) {
-            // 2D fallback: paint the flat pitch scene behind the HUD
-            c.drawColor(BG);
-            if (s.equals("play")) {
-                draw2DScene(c);
+        c.translate((getWidth() - 1920 * s) / 2f, (getHeight() - 1080 * s) / 2f);
+        c.scale(s, s);
+        if (loading) {
+            splash(c);
+            c.restore();
+            return;
+        }
+        if (flatView) {
+            c.drawColor(0xFF0A2A1C);
+            fieldMap(c, 960, 540, 470, false);
+        }
+        Match.Phase ph = m.phase();
+        if (ph == Match.Phase.LOBBY) {
+            lobby(c);
+        } else if (ph == Match.Phase.FINISHED) {
+            finished(c);
+        } else {
+            scoreBug(c);
+            if (!flatView) {
+                fieldMap(c, 1920 - 72 - 158, 48 + 158, 158, true);
+            }
+            if (ph != Match.Phase.INTRO && ph != Match.Phase.BREAK) {
+                thisOver(c);
+            }
+            if (ph == Match.Phase.INTRO) {
+                intro(c);
+            } else if (ph == Match.Phase.BREAK) {
+                overBreak(c);
+            } else {
+                action(c);
             }
         }
-        // GL path: never paint here. The opaque fill used to cover the whole
-        // live 3D scene under the HUD; result/pause screens add their own
-        // semi-transparent scrims on top of the world.
-
-        switch (s) {
-            case "lobby":
-                drawLobby(c);
-                break;
-            case "play":
-                drawPlayHud(c);
-                break;
-            case "result":
-                drawResult(c);
-                break;
-            case "gameover":
-                drawInnings(c);
-                break;
-            case "paused":
-                drawPaused(c);
-                break;
+        if (m.isPaused()) {
+            paused(c);
         }
         c.restore();
     }
 
-    // =====================================================================
-    // Typography helpers (Figma px sizes, Inter)
-    // =====================================================================
-    private void text(Canvas c, String t, float x, float y, Typeface f, float size, int color) {
-        p.setTypeface(f);
-        p.setTextSize(size);
-        p.setColor(color);
-        c.drawText(t, x, y, p);
+    private void splash(Canvas c) {
+        c.drawColor(0xFF06110F);
+        mid(c, "BOUNDARY", 960, 560, bold, 150, LIME);
+        mid(c, "Opening the gates…", 960, 640, med, 36, MUTED);
     }
 
-    private void textCenter(Canvas c, String t, float cx, float y, Typeface f, float size, int color) {
-        p.setTypeface(f);
-        p.setTextSize(size);
-        p.setColor(color);
-        float w = p.measureText(t);
-        c.drawText(t, cx - w / 2f, y, p);
+    // --------------------------------------------------------------- score
+    private void scoreBug(Canvas c) {
+        float x = 72, y = 48;
+        box(c, x, y, 700, 112, 24, PANEL);
+        box(c, x, y, 14, 112, 7, LIME);
+        String score = m.liveRuns() + "/" + m.wickets();
+        text(c, score, x + 38, y + 82, bold, 76, WILLOW);
+        float w = width(score, bold, 76);
+        float ox = x + 38 + Math.max(150, w) + 30;
+        text(c, "OVERS", ox, y + 42, semi, 24, MUTED);
+        text(c, m.oversText(), ox, y + 88, bold, 40, WILLOW);
+        text(c, "/ " + m.overs(), ox + width(m.oversText(), bold, 40) + 10, y + 88, med, 28, MUTED);
+        float nx = x + 430;
+        p.setColor(LINE);
+        c.drawRect(nx - 22, y + 22, nx - 20, y + 90, p);
+        int need = m.needed(), left = m.ballsLeft();
+        text(c, "TARGET " + m.target(), nx, y + 42, semi, 24, LIME);
+        String n = need > 0 ? need + " off " + left : "Done!";
+        text(c, n, nx, y + 88, bold, fit(n, bold, 40, 235), WILLOW);
+        // the two batters
+        Batter a = m.striker(), b = m.nonStriker();
+        box(c, x, y + 122, 700, 56, 20, PANEL);
+        batter(c, a, x + 30, y + 160, true);
+        batter(c, b, x + 372, y + 160, false);
     }
 
-    private void textRight(Canvas c, String t, float rx, float y, Typeface f, float size, int color) {
-        p.setTypeface(f);
-        p.setTextSize(size);
-        p.setColor(color);
-        float w = p.measureText(t);
-        c.drawText(t, rx - w, y, p);
+    private void batter(Canvas c, Batter b, float x, float y, boolean strike) {
+        if (strike) {
+            path.reset();
+            path.moveTo(x - 6, y - 20);
+            path.lineTo(x + 10, y - 10);
+            path.lineTo(x - 6, y);
+            path.close();
+            p.setColor(LIME);
+            p.setStyle(Paint.Style.FILL);
+            c.drawPath(path, p);
+        }
+        float nx = x + 22;
+        if (m.players() == 2) {
+            box(c, nx, y - 26, 44, 34, 9, b.slot == 0 ? LIME : BLUE);
+            mid(c, "P" + (b.slot + 1), nx + 22, y - 1, bold, 24, INK);
+            nx += 54;
+        }
+        text(c, b.name, nx, y, semi, 28, strike ? WILLOW : MUTED);
+        nx += width(b.name, semi, 28) + 14;
+        text(c, String.valueOf(b.runs), nx, y, bold, 30, strike ? LIME : WILLOW);
+        nx += width(String.valueOf(b.runs), bold, 30) + 8;
+        text(c, "(" + b.balls + ")", nx, y, reg, 24, MUTED);
     }
 
-    private void caps(Canvas c, String t, float x, float y, float size, int color) {
-        text(c, t.toUpperCase(Locale.ROOT), x, y, semi, size, color);
+    private void thisOver(Canvas c) {
+        float x = 72, y = 1080 - 48 - 84;
+        Match.Phase ph = m.phase();
+        boolean done = ph == Match.Phase.DEAD || ph == Match.Phase.BREAK;
+        int over = Math.min(m.overs() - 1, done && m.balls() > 0 ? (m.balls() - 1) / 6 : m.balls() / 6);
+        List<String> l = m.thisOver();
+        String who = m.bowlerName(over) + "  ·  " + m.styleName();
+        float w = 56 + 6 * 54;
+        y = 1080 - 48 - 120;
+        box(c, x, y, w, 120, 24, PANEL);
+        text(c, who, x + 28, y + 44, semi, fit(who, semi, 26, w - 56), WILLOW);
+        y += 40;
+        for (int i = 0; i < 6; i++) {
+            float cx = x + 28 + 26 + i * 54;
+            String v = i < l.size() ? l.get(i) : null;
+            if (v == null) {
+                outline(c, cx - 19, y + 23, 38, 38, 19, 3, 0x55AEBFB7);
+                continue;
+            }
+            boolean big = v.equals("4") || v.equals("6"), wk = v.equals("W");
+            dot(c, cx, y + 42, 22, big ? LIME : wk ? CORAL : 0xFF1C3F38);
+            if (v.equals("0")) {
+                dot(c, cx, y + 42, 5, MUTED);
+            } else {
+                mid(c, v, cx, y + 51, bold, 26, big || wk ? INK : WILLOW);
+            }
+        }
     }
 
-    private void panel(Canvas c, float x, float y, float w, float h, int fill) {
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(fill);
-        r.set(x, y, x + w, y + h);
-        c.drawRoundRect(r, 24f, 24f, p);
-    }
-
-    private void strokePanel(Canvas c, float x, float y, float w, float h) {
+    // --------------------------------------------------------------- field map
+    /** Top-down view of the ground: every fielder, both batters, the ball and the shot. */
+    private void fieldMap(Canvas c, float cx, float cy, float rad, boolean captions) {
+        float k = rad / (Field.ROPE + 5f);
+        dot(c, cx, cy, rad + 7, 0xE6061614);
+        dot(c, cx, cy, rad, 0xF01B6A35);
+        for (int i = 0; i < 4; i++) {                       // mown rings
+            dot(c, cx, cy, rad * (0.93f - i * 0.21f), i % 2 == 0 ? 0xF0238241 : 0xF01E7439);
+        }
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(2f);
-        p.setColor(DIV);
-        r.set(x, y, x + w, y + h);
-        c.drawRoundRect(r, 24f, 24f, p);
+        p.setStrokeWidth(rad * 0.016f);
+        p.setColor(0xE6F6F8EE);
+        c.drawCircle(cx, cy, Field.ROPE * k, p);
+        p.setStrokeWidth(rad * 0.009f);
+        p.setColor(0x88F6F8EE);
+        float ir = 27.4f * k, iz = 10f * k;
+        r.set(cx - ir, cy - ir - iz, cx + ir, cy + ir + iz);
+        c.drawRoundRect(r, ir, ir, p);
         p.setStyle(Paint.Style.FILL);
-    }
+        box(c, cx - 2.6f * k, cy - 11.5f * k, 5.2f * k, 23f * k, 2, 0xFFD9BE86);
 
-    /** Rounded pill; returns the rect for focus ring drawing. */
-    private RectF pill(Canvas c, String label, float cx, float cy, float w, float h,
-                       boolean lime, boolean focused) {
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(lime ? LIME : PANEL);
-        r.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f);
-        c.drawRoundRect(r, Math.min(23f, h / 2f), Math.min(23f, h / 2f), p);
-        if (focused) {
+        Match.Phase ph = m.phase();
+        BallPath hp = m.hitPath();
+        Shot s = m.shot();
+        if (remotePlay && (ph == Match.Phase.READY || ph == Match.Phase.RUNUP || ph == Match.Phase.DELIVERY)) {
+            double a = Math.toRadians(aimDeg);
+            float bx = cx, by = cy + 8.5f * k, l = (aimLoft ? 58f : 38f) * k;
             p.setStyle(Paint.Style.STROKE);
-            p.setStrokeWidth(5f);
-            p.setColor(WILLOW);
-            r.inset(-7f, -7f);
-            c.drawRoundRect(r, 28f, 28f, p);
+            p.setStrokeWidth(rad * 0.035f);
+            p.setColor(aimLoft ? AMBER : LIME);
+            c.drawLine(bx, by, bx + (float) Math.sin(a) * l, by - (float) Math.cos(a) * l, p);
+            p.setStyle(Paint.Style.FILL);
+            dot(c, bx + (float) Math.sin(a) * l, by - (float) Math.cos(a) * l, rad * 0.045f, aimLoft ? AMBER : LIME);
+        }
+        if (hp != null && s != null && (ph == Match.Phase.INPLAY || ph == Match.Phase.DEAD)) {
+            float to = Math.min(m.hitTime(), hp.duration());
+            path.reset();
+            path.moveTo(cx + hp.x[0] * k, cy + hp.z[0] * k);
+            for (float t = 0.1f; t <= to; t += 0.1f) {
+                float x = hp.x(t), z = hp.z(t);
+                if (x * x + z * z > 71f * 71f) {
+                    break;
+                }
+                path.lineTo(cx + x * k, cy + z * k);
+            }
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(rad * 0.022f);
+            p.setColor(LIME);
+            c.drawPath(path, p);
             p.setStyle(Paint.Style.FILL);
         }
-        textCenter(c, label, cx, cy + (lime ? 13f : 12f), semi, 28f, lime ? BG : WILLOW);
-        r.set(cx - w / 2f - 12f, cy - h / 2f - 12f, cx + w / 2f + 12f, cy + h / 2f + 12f);
-        return r;
-    }
-
-    // =====================================================================
-    // Lobby (Figma frame 01)
-    // =====================================================================
-    private void drawLobby(Canvas c) {
-        // headline block, left column
-        caps(c, "01 / CONNECT YOUR BAT", 104, 210, 26f, LIME);
-        text(c, "Your phone.", 104, 300, bold, 76f, WILLOW);
-        text(c, "Your bat.", 104, 384, bold, 76f, WILLOW);
-        text(c, "Your big moment.", 104, 468, bold, 76f, LIME);
-        text(c, "Boundary turns your phone into the bat. Tilt to aim, swing to hit.", 104, 530, reg, 28f, MUTED);
-
-        // quick-play card under the headline
-        panel(c, 104, 610, 420, 170, PANEL_A);
-        strokePanel(c, 104, 610, 420, 170);
-        caps(c, "QUICK PLAY", 140, 668, 24f, LIME);
-        text(c, "5 OVERS", 140, 726, bold, 44f, WILLOW);
-        text(c, "30 balls. Five overs, five bowling phases.", 140, 760, reg, 24f, MUTED);
-
-        // pairing panel (right)
-        float px = 1080, py = 224, pw = 728, ph = 650;
-        panel(c, px, py, pw, ph, PANEL_A);
-        strokePanel(c, px, py, pw, ph);
-        caps(c, "PAIR YOUR PHONE", px + 64, py + 78, 26f, LIME);
-        text(c, "On your phone, enter this code:", px + 64, py + 132, reg, 26f, MUTED);
-
-        // the 6-digit code, Bold 88 lime, letterspaced
-        p.setTypeface(bold);
-        p.setTextSize(88f);
-        p.setColor(LIME);
-        p.setLetterSpacing(0.12f);
-        float cw = p.measureText(pairingCode);
-        c.drawText(pairingCode, px + (pw - cw) / 2f, py + 262, p);
-        p.setLetterSpacing(0f);
-
-        // divider + TV name
-        p.setColor(DIV);
-        p.setStrokeWidth(2f);
-        c.drawLine(px + 64, py + 310, px + pw - 64, py + 310, p);
-        caps(c, "THIS TV", px + 64, py + 362, 22f, MUTED);
-        text(c, tvName, px + 64, py + 420, semi, 40f, WILLOW);
-        text(c, "Fire TV app · living room", px + 64, py + 452, reg, 24f, MUTED);
-
-        boolean ready = model != null && model.getPhase() == BoundaryModel.Phase.READY;
-        if (ready) {
-            // bat paired: offer the start
-            p.setColor(LIME);
-            c.drawCircle(px + 84, py + 512, 11f, p);
-            text(c, phoneName != null ? phoneName + " is ready" : "Bat ready", px + 112, py + 522, semi, 28f, LIME);
-            pill(c, "START INNINGS", px + pw / 2f, py + 578, 460, 66, true, focus == 0 && pillCount() > 0);
-        } else {
-            // waiting pill with a soft pulse
-            float pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float) Math.sin(clockMs / 500.0));
-            p.setColor(LIME);
-            p.setAlpha((int) (255 * pulse));
-            c.drawCircle(px + 84, py + 512, 11f, p);
-            p.setAlpha(255);
-            text(c, "WAITING FOR YOUR PHONE…", px + 112, py + 522, semi, 28f, WILLOW);
-            text(c, "No phone? You can also play with the Fire TV remote (D-pad).",
-                    px + 64, py + 580, reg, 24f, MUTED);
-        }
-        drawBottomBarBase(c);
-    }
-
-    // =====================================================================
-    // In-play HUD (Figma frames 02 / 07 / 08)
-    // =====================================================================
-    private void drawPlayHud(Canvas c) {
-        drawTopBar(c);
-        drawBottomBar(c);
-
-        BoundaryModel.Phase ph = model.getPhase();
-        boolean bowling = ph == BoundaryModel.Phase.BOWLING;
-        boolean runup = ph == BoundaryModel.Phase.RUNUP;
-
-        // delivery tag (left, mid-screen) once the bowler is running in
-        if (runup || bowling) {
-            float ty = 386;
-            caps(c, model.getOverLabel(), 104, ty, 26f, LIME);
-            text(c, model.getDelivery(), 104, ty + 74, bold, 64f, WILLOW);
-            text(c, model.getDeliveryHint(), 104, ty + 122, med, 30f, MUTED);
-        }
-
-        // SWING NOW prompt as the ball nears the bat
-        if (bowling && model.isBallLive()) {
-            float prog = model.deliveryProgress();
-            if (prog > 0.45f && prog < 1.02f) {
-                float pulse = 1f + 0.05f * (float) Math.sin(clockMs / 90.0);
-                float w = 380 * pulse;
-                c.save();
-                p.setColor(LIME);
-                r.set(960 - w / 2f, 800, 960 + w / 2f, 800 + 88);
-                c.drawRoundRect(r, 24f, 24f, p);
-                textCenter(c, "SWING NOW", 960, 858, bold, 40f, BG);
-                c.restore();
+        for (Fielder f : m.team()) {
+            if (f.bowler && (ph == Match.Phase.LOBBY)) {
+                continue;
             }
-            // bouncing vs full-toss callout
-            if (!model.willBounce()) {
-                caps(c, "FULL TOSS · NO BOUNCE", 104, 300, 24f, CORAL);
+            float x = cx + f.x * k, y = cy + f.z * k;
+            dot(c, x, y, rad * 0.050f, 0xCC061614);
+            dot(c, x, y, rad * 0.038f, f == m.chaser() && ph == Match.Phase.INPLAY ? WILLOW : f.keeper || f.bowler ? AMBER : CORAL);
+        }
+        Batter[] bs = {m.striker(), m.nonStriker()};
+        for (Batter b : bs) {
+            float x = cx + b.x * k * 1.6f, y = cy + b.z * k;
+            dot(c, x, y, rad * 0.042f, 0xCC061614);
+            dot(c, x, y, rad * 0.031f, BLUE);
+        }
+        if (ph == Match.Phase.INPLAY || ph == Match.Phase.DELIVERY || ph == Match.Phase.DEAD) {
+            float bx = m.ballX(), bz = m.ballZ(), l = (float) Math.sqrt(bx * bx + bz * bz);
+            if (l > 70f) {
+                bx *= 70f / l;
+                bz *= 70f / l;
             }
+            dot(c, cx + bx * k, cy + bz * k, rad * 0.038f, INK);
+            dot(c, cx + bx * k, cy + bz * k, rad * 0.028f, 0xFFFFFFFF);
         }
-
-        // shot-in-flight contact tag
-        if (ph == BoundaryModel.Phase.FLYING) {
-            caps(c, "04 / SHOT IN FLIGHT", 104, 386, 26f, LIME);
-            text(c, model.getTimingLabel().isEmpty() ? "PERFECT" : model.getTimingLabel().toUpperCase(Locale.ROOT),
-                    104, 460, bold, 64f, LIME);
-            text(c, "Middle of the bat. Into the gap.", 104, 508, med, 30f, WILLOW);
-        }
-        if (ph == BoundaryModel.Phase.BOWLED) {
-            text(c, "BOWLED.", 104, 460, bold, 84f, CORAL);
-            text(c, "Through the gate. Bails flying.", 104, 514, med, 30f, WILLOW);
+        if (captions) {
+            String note = m.fieldNote();
+            boolean show = !note.isEmpty() && (ph == Match.Phase.READY || ph == Match.Phase.RUNUP);
+            String t = show ? note : m.fieldName();
+            float size = fit(t, semi, 24, 330);
+            float w = width(t, semi, size) + 40;
+            box(c, cx - w / 2, cy + rad + 14, w, 44, 22, show ? AMBER : PANEL);
+            mid(c, t, cx, cy + rad + 45, semi, size, show ? INK : WILLOW);
         }
     }
 
-    private void drawTopBar(Canvas c) {
-        p.setColor(TOP_BAR);
-        c.drawRect(0, 0, 1920, 200, p);
-
-        // wordmark + tagline
-        text(c, "BOUNDARY", 64, 92, bold, 44f, LIME);
-        text(c, "CRICKET. IN YOUR HANDS.", 64, 142, reg, 24f, MUTED);
-
-        // centre score panel
-        panel(c, 660, 26, 600, 148, PANEL_A);
-        strokePanel(c, 660, 26, 600, 148);
-        p.setTypeface(bold);
-        p.setTextSize(66f);
-        p.setColor(WILLOW);
-        float sw = p.measureText("YOU");
-        c.drawText("YOU", 960 - sw - 24, 110, p);
-        String score = model == null ? "0 / 0" : model.scoreText();
-        p.setTextSize(66f);
-        float scw = p.measureText(score);
-        c.drawText(score, 960 + 24, 110, p);
-        textCenter(c, model == null ? "OVERS 0.0 / 5" : "OVERS " + model.oversText(), 960, 152, reg, 26f, MUTED);
-
-        // connection pill (right)
-        boolean conn = phoneName != null;
-        float px = conn ? 1740 : 1690;
-        p.setColor(PANEL2);
-        r.set(px - 230, 64, px, 136);
-        c.drawRoundRect(r, 36f, 36f, p);
-        p.setColor(conn ? LIME : CORAL);
-        c.drawCircle(px - 196, 100, 11f, p);
-        textRight(c, conn ? "PHONE CONNECTED" : "NO PHONE", px - 28, 110, semi, 26f, WILLOW);
-    }
-
-    private void drawBottomBarBase(Canvas c) {
-        p.setColor(BOT_BAR);
-        c.drawRect(0, 886, 1920, 1080, p);
-    }
-
-    private void drawBottomBar(Canvas c) {
-        drawBottomBarBase(c);
-
-        // ball number + phase
-        int ballNo = model == null ? 1 : model.getBalls() + 1;
-        caps(c, String.format(Locale.US, "%02d BALL", ballNo), 64, 948, 26f, LIME);
-        text(c, model == null ? "OVER 1/5 · PACE" : model.getOverLabel(), 64, 996, semi, 30f, WILLOW);
-        text(c, model == null ? "" : model.getOverHint(), 64, 1036, reg, 24f, MUTED);
-
-        // centre hint line
-        textCenter(c, "Watch the ball. Time your swing.", 960, 990, med, 28f, MUTED);
-
-        // LAST 3 BALLS chips (right)
-        caps(c, "LAST 3 BALLS", 1856 - 260, 948, 24f, MUTED);
-        List<String> last = model == null ? null : model.getLastBalls(3);
-        for (int i = 0; i < 3; i++) {
-            float cx = 1500 + i * 72;
-            float cy = 1010;
-            String v = (last != null && last.size() >= 3) ? last.get(last.size() - 3 + i) : null;
-            p.setColor(PANEL2);
-            r.set(cx, cy - 26, cx + 52, cy + 26);
-            c.drawRoundRect(r, 14f, 14f, p);
-            int col;
-            boolean big = "6".equals(v) || "4".equals(v);
-            boolean wick = "W".equals(v);
-            if (big) {
-                col = LIME;
-            } else if (wick) {
-                col = CORAL;
-            } else {
-                col = MUTED;
+    // --------------------------------------------------------------- during a ball
+    private void action(Canvas c) {
+        Match.Phase ph = m.phase();
+        float t = m.phaseTime();
+        Shot s = m.shot();
+        Delivery d = m.delivery();
+        if (ph == Match.Phase.READY) {
+            String who = m.players() == 2 ? "Player " + (m.striker().slot + 1) : "";
+            if (m.waitingForStance()) {
+                pill(c, (who.isEmpty() ? "Hold" : who + ", hold") + " your phone down like a bat, top edge to the floor", 960, 900, AMBER, INK);
+            } else if (remotePlay) {
+                pill(c, "Arrows aim  ·  Up lofts, Down keeps it low  ·  OK swings", 960, 900, PANEL_SOLID, WILLOW);
+            } else if (!who.isEmpty()) {
+                pill(c, who + " to face", 960, 900, m.striker().slot == 0 ? LIME : BLUE, INK);
             }
-            textCenter(c, v == null ? "–" : v, cx + 26, cy + 10, semi, 28f, col);
-        }
-    }
-
-    // =====================================================================
-    // Result screens (Figma frames 03 / 09 / 10)
-    // =====================================================================
-    private void drawResult(Canvas c) {
-        // the scene stays faintly visible under a 57% scrim
-        p.setColor(SCRIM);
-        c.drawRect(0, 0, 1920, 1080, p);
-
-        boolean wicket = model != null && model.lastWicket;
-        boolean hit = model != null && !wicket && model.lastRuns > 0;
-        int accent = wicket ? CORAL : LIME;
-
-        // kicker + giant result word
-        String kicker = "DOT BALL";
-        String word = "JUST MISSED.";
-        if (hit) {
-            kicker = model.resultKicker.isEmpty() ? "WHAT A SHOT" : model.resultKicker;
-            word = model.resultTitle.isEmpty() ? BoundaryModel.headlineFor(model.lastRuns) : model.resultTitle;
-        } else if (wicket) {
-            kicker = model.lastBowled ? "BOWLED" : "WICKET";
-            word = model.resultTitle.isEmpty() ? (model.lastBowled ? "BOWLED." : "CAUGHT.") : model.resultTitle;
-        }
-        caps(c, kicker, 104, 300, 32f, accent);
-        text(c, word, 96, 490, bold, 190f, wicket ? CORAL : WILLOW);
-
-        if (hit) {
-            // timing pill + score
-            String tl = model.getTimingLabel();
-            if (tl != null && !tl.isEmpty()) {
-                float tw = 60 + tl.length() * 22f;
-                p.setColor(LIME);
-                r.set(104, 540, 104 + tw, 540 + 56);
-                c.drawRoundRect(r, 28f, 28f, p);
-                text(c, tl.toUpperCase(Locale.ROOT), 128, 580, semi, 26f, BG);
-            }
-            text(c, "YOU " + model.scoreText(), 104, 700, bold, 66f, WILLOW);
-            if (model.wasAssistedStroke()) {
-                text(c, "Smart Assist played the shot", 104, 748, reg, 24f, MUTED);
-            }
-
-            // FORWARD FIELD: 120° arc with the shot needle
-            drawForwardField(c, 620, 940, model.dirDeg);
-
-            // SHOT BREAKDOWN panel
-            drawShotBreakdown(c);
-        } else {
-            // YOUR SWING panel with the timing meter
-            drawYourSwing(c, kicker, word);
-        }
-
-        // Next delivery pill
-        boolean showNext = model == null || !model.isGameOver();
-        if (showNext) {
-            pill(c, "Next delivery", 1635, 953, 370, 66, true, focus == 0 && pillCount() > 0);
-        }
-    }
-
-    /** 120° forward field arc (Figma frame 03) with the shot-direction needle. */
-    private void drawForwardField(Canvas c, float cx, float cy, float dirDeg) {
-        float rad = 300f;
-        caps(c, "FORWARD FIELD", cx - 96, cy - rad - 74, 24f, MUTED);
-
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0x2ED7FF67); // translucent lime wedge
-        path.reset();
-        path.moveTo(cx, cy);
-        path.arcTo(new RectF(cx - rad, cy - rad, cx + rad, cy + rad), 180f + 30f, 120f);
-        path.close();
-        c.drawPath(path, p);
-
-        // arc outline + ticks every 30°
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(4f);
-        p.setColor(DIV);
-        c.drawArc(new RectF(cx - rad, cy - rad, cx + rad, cy + rad), 210f, 120f, false, p);
-        p.setColor(MUTED);
-        for (int deg = 30; deg <= 150; deg += 30) {
-            double a = Math.toRadians(deg);
-            float x0 = cx + (float) Math.cos(a) * (rad - 10);
-            float y0 = cy - (float) Math.sin(a) * (rad - 10);
-            float x1 = cx + (float) Math.cos(a) * (rad + 10);
-            float y1 = cy - (float) Math.sin(a) * (rad + 10);
-            c.drawLine(x0, y0, x1, y1, p);
-            textCenter(c, deg + "°", cx + (float) Math.cos(a) * (rad + 40),
-                    cy - (float) Math.sin(a) * (rad + 40) + 8, reg, 22f, MUTED);
-        }
-        p.setStyle(Paint.Style.FILL);
-
-        // shot direction needle
-        float clamped = Math.max(30f, Math.min(150f, dirDeg));
-        double a = Math.toRadians(clamped);
-        float nx = cx + (float) Math.cos(a) * (rad - 26);
-        float ny = cy - (float) Math.sin(a) * (rad - 26);
-        p.setStrokeWidth(8f);
-        p.setColor(WILLOW);
-        c.drawLine(cx, cy, nx, ny, p);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(WILLOW);
-        c.drawCircle(nx, ny, 12f, p);
-        textCenter(c, (int) clamped + "°", cx, cy - rad - 30, semi, 26f, WILLOW);
-    }
-
-    private void drawShotBreakdown(Canvas c) {
-        float x = 1070, y = 253, w = 746, h = 585;
-        panel(c, x, y, w, h, PANEL_A);
-        strokePanel(c, x, y, w, h);
-        caps(c, "SHOT BREAKDOWN", x + 56, y + 72, 26f, LIME);
-        row(c, x + 56, y + 130, "DISTANCE", model.distM + " m");
-        row(c, x + 56, y + 218, "DIRECTION", model.dirDeg + "°");
-        row(c, x + 56, y + 306, "SWING TIMING", model.getTimingLabel().isEmpty()
-                ? "PERFECT" : model.getTimingLabel());
-        row(c, x + 56, y + 394, "FORWARD HITTING ZONE",
-                model.getTimingLabel().isEmpty() ? "MIDDLE OF THE BAT" : model.getTimingLabel());
-        if (!model.resultSub.isEmpty()) {
-            text(c, model.resultSub, x + 56, y + 480, reg, 24f, MUTED);
-        }
-    }
-
-    private void row(Canvas c, float x, float y, String label, String value) {
-        text(c, label, x, y, reg, 23f, MUTED);
-        textRight(c, value.toUpperCase(Locale.ROOT), x + 634, y, semi, 25f, WILLOW);
-        p.setColor(DIV);
-        p.setStrokeWidth(2f);
-        c.drawLine(x, y + 26, x + 634, y + 26, p);
-    }
-
-    /** YOUR SWING panel (Figma frames 09 / 10): timing meter with marker. */
-    private void drawYourSwing(Canvas c, String kicker, String word) {
-        float x = 1070, y = 253, w = 746, h = 585;
-        panel(c, x, y, w, h, PANEL_A);
-        strokePanel(c, x, y, w, h);
-        caps(c, "YOUR SWING", x + 56, y + 72, 26f, LIME);
-
-        float tm = model == null ? 0.5f : Math.max(0f, Math.min(1f, model.timingMeter));
-        String timing = model == null ? "" : model.getTimingLabel();
-
-        // timing copy
-        if (!model.resultSub.isEmpty()) {
-            text(c, model.resultSub, x + 56, y + 140, med, 30f, WILLOW);
-        } else if (model.lastBowled) {
-            text(c, "The ball sneaked under the bat and hit the stumps.", x + 56, y + 140, med, 28f, WILLOW);
-        } else if (model.lastWicket) {
-            text(c, "Caught in the forward field.", x + 56, y + 140, med, 30f, WILLOW);
-        } else {
-            text(c, "Ball passed safely outside the bat.", x + 56, y + 140, med, 30f, WILLOW);
-        }
-
-        // early / perfect / late meter: 212 + 140 + 212 = 564 px wide, 20 px tall
-        float my = y + 307; // Figma y560 within the panel
-        float mx = x + 56;
-        p.setColor(MUTED);
-        r.set(mx, my, mx + 212, my + 20);
-        c.drawRoundRect(r, 10f, 10f, p);
-        p.setColor(LIME);
-        r.set(mx + 212, my, mx + 352, my + 20);
-        c.drawRoundRect(r, 10f, 10f, p);
-        p.setColor(MUTED);
-        r.set(mx + 352, my, mx + 564, my + 20);
-        c.drawRoundRect(r, 10f, 10f, p);
-        caps(c, "EARLY", mx, my + 64, 22f, MUTED);
-        textCenter(c, "PERFECT", mx + 282, my + 64, semi, 22f, LIME);
-        textRight(c, "LATE", mx + 564, my + 64, semi, 22f, MUTED);
-
-        // the marker: 6 x 48, positioned on the meter
-        float px = mx + 8 + tm * 548;
-        p.setColor(WILLOW);
-        c.drawRect(px, my - 14, px + 6, my + 34, p);
-
-        text(c, timing.isEmpty() ? "SWING TIMING" : timing.toUpperCase(Locale.ROOT),
-                x + 56, y + 470, semi, 28f, timing.isEmpty() || timing.equals("PERFECT") ? LIME : WILLOW);
-        text(c, "Bat line " + (model == null ? "0°" : Math.round(model.getBatAngle()) + "°"
-                + "  ·  height " + heightWord(model == null ? 0 : model.getBatHeight())),
-                x + 56, y + 510, reg, 24f, MUTED);
-    }
-
-    private static String heightWord(float h) {
-        if (h < -0.33f) {
-            return "LOW";
-        }
-        return h > 0.33f ? "HIGH" : "MID";
-    }
-
-    // =====================================================================
-    // Innings complete (Figma frame 11)
-    // =====================================================================
-    private void drawInnings(Canvas c) {
-        p.setColor(SCRIM);
-        c.drawRect(0, 0, 1920, 1080, p);
-
-        caps(c, "INNINGS COMPLETE", 104, 200, 26f, LIME);
-        text(c, "That's a wrap.", 104, 290, bold, 76f, WILLOW);
-        text(c, "YOU " + model.scoreText(), 104, 400, bold, 90f, LIME);
-        text(c, "OVERS " + model.oversText() + "  ·  RUN RATE " + String.format(Locale.US, "%.1f", model.runRate()),
-                104, 448, reg, 26f, MUTED);
-
-        // stat cards: FOURS / SIXES / LONGEST SHOT
-        String[] labels = {"FOURS", "SIXES", "LONGEST SHOT"};
-        int[] vals = {model.fours(), model.sixes(), model.longest()};
-        String[] units = {"", "", " m"};
-        for (int i = 0; i < 3; i++) {
-            float x = 104 + i * 292;
-            panel(c, x, 500, 268, 150, PANEL_A);
-            strokePanel(c, x, 500, 268, 150);
-            caps(c, labels[i], x + 32, 548, 22f, MUTED);
-            text(c, String.valueOf(vals[i]) + units[i], x + 32, 612, bold, 52f, WILLOW);
-        }
-
-        // ball-by-ball log: one row per over
-        caps(c, "YOUR INNINGS, BALL BY BALL", 104, 730, 26f, LIME);
-        for (int ov = 0; ov < BoundaryModel.MAX_OVERS; ov++) {
-            int start = ov * 6;
-            int end = Math.min(start + 6, model.ballLog.size());
-            float y = 780 + ov * 62;
-            text(c, "OVER " + (ov + 1) + " · " + BoundaryModel.OVER_NAMES[ov]
-                    + "  ·  " + model.overRuns(ov) + " RUNS", 104, y + 22, semi, 24f, MUTED);
-            for (int b = start; b < end; b++) {
-                float cx = 620 + (b - start) * 86;
-                String v = model.ballLog.get(b);
-                p.setColor(PANEL2);
-                r.set(cx, y, cx + 74, y + 44);
-                c.drawRoundRect(r, 12f, 12f, p);
-                boolean big = "6".equals(v) || "4".equals(v);
-                textCenter(c, v, cx + 37, y + 31, semi, 26f,
-                        "W".equals(v) ? CORAL : (big ? LIME : WILLOW));
-            }
-        }
-
-        pill(c, "Play again", 1600, 953, 370, 66, true, focus == 0);
-        pill(c, "Back to lobby", 1290, 953, 330, 66, false, focus == 1);
-    }
-
-    // =====================================================================
-    // Game paused (Figma frame 12)
-    // =====================================================================
-    private void drawPaused(Canvas c) {
-        p.setColor(0xB3060F0E);
-        c.drawRect(0, 0, 1920, 1080, p);
-
-        float x = 490, y = 204, w = 940, h = 676;
-        panel(c, x, y, w, h, PANEL_A);
-        strokePanel(c, x, y, w, h);
-
-        boolean disconnected = phoneName == null;
-        caps(c, "GAME PAUSED", x + 72, y + 92, 26f, CORAL);
-        text(c, disconnected ? "Your bat disconnected." : "Game paused.",
-                x + 72, y + 158, bold, 56f, WILLOW);
-
-        if (disconnected) {
-            text(c, "1.  Check that Wi-Fi is on, on your phone.", x + 96, y + 250, reg, 28f, MUTED);
-            text(c, "2.  Reopen the Boundary companion app and it will", x + 96, y + 300, reg, 28f, MUTED);
-            text(c, "     reconnect to this TV automatically.", x + 96, y + 344, reg, 28f, MUTED);
-        } else {
-            text(c, "The delivery in progress was not counted.", x + 96, y + 250, reg, 28f, MUTED);
-        }
-
-        // waiting pill with pulse
-        float pulse = 0.55f + 0.45f * (0.5f + 0.5f * (float) Math.sin(clockMs / 450.0));
-        p.setColor(PANEL2);
-        r.set(x + 72, y + 400, x + 72 + 520, y + 400 + 76);
-        c.drawRoundRect(r, 38f, 38f, p);
-        p.setColor(LIME);
-        p.setAlpha((int) (255 * pulse));
-        c.drawCircle(x + 116, y + 438, 12f, p);
-        p.setAlpha(255);
-        text(c, disconnected ? "WAITING FOR YOUR PHONE" : "READY TO RESUME", x + 148, y + 448, semi, 26f, WILLOW);
-        text(c, "Play resumes only after you confirm on your phone.", x + 72, y + 528, reg, 24f, MUTED);
-
-        if (disconnected) {
-            pill(c, "Back to lobby", x + w / 2f, y + 590, 460, 66, false, focus == 0);
-        } else {
-            pill(c, "Resume innings", x + w / 2f - 120, y + 590, 460, 66, true, focus == 0);
-            pill(c, "Back to lobby", x + w / 2f + 220, y + 590, 400, 66, false, focus == 1);
-        }
-    }
-
-    // =====================================================================
-    // 2D fallback scene (only when OpenGL is unavailable)
-    // =====================================================================
-    private void draw2DScene(Canvas c) {
-        // dusk ground + pitch trapezoid
-        p.setColor(0xFF0B2A1E);
-        c.drawRect(0, 0, 1920, 1080, p);
-        p.setColor(0xFF0F3A28);
-        c.drawRect(0, 540, 1920, 1080, p);
-
-        // pitch
-        path.reset();
-        path.moveTo(860, 540);
-        path.lineTo(1060, 540);
-        path.lineTo(1520, 1010);
-        path.lineTo(400, 1010);
-        path.close();
-        p.setColor(0xFFC2A568);
-        c.drawPath(path, p);
-        p.setColor(0x66FFFFFF);
-        c.drawRect(430, 940, 1490, 952, p);
-
-        if (model == null) {
             return;
         }
-        // bowler (simple, far end)
-        float bz = proj(BoundaryModel.RELEASE_Z * 0.35f);
-        drawStickFigure(c, 960 + 40, 560, 30, 0xFFD33B40);
-        // batsman (near, right-handed)
-        drawStickFigure(c, 1040 - model.batWorldX() * 60, 950, 120, 0xFF2F6FB5);
-        // bat blade angled by line + height
-        float batX = 1040 - model.batWorldX() * 60;
-        float batY = 950 - (model.batWorldY() - 0.74f) * 160;
-        p.setStrokeWidth(16);
-        p.setColor(0xFFF6F8EE);
-        float ang = (float) Math.toRadians(90 - model.getBatAngle());
-        c.drawLine(batX, batY, batX + (float) Math.cos(ang) * 130,
-                batY - (float) Math.sin(ang) * 130, p);
-
-        BoundaryModel.Phase ph = model.getPhase();
-        if (ph == BoundaryModel.Phase.BOWLING || ph == BoundaryModel.Phase.BOWLED) {
-            float prog = Math.max(0f, Math.min(1.15f, model.deliveryProgress()));
-            float wx = model.ballWorldX(Math.min(1f, prog));
-            float wy = model.ballWorldY(Math.min(1f, prog));
-            float wz = model.ballWorldZ(Math.min(1f, prog));
-            float d = 3.6f - wz;
-            float s = 760f / d;
-            float sx = 960 + wx * s + 80 * (1 - s / 211f) * 0;
-            float sy = 540 + (1.65f - wy) * s;
-            // shadow
-            p.setColor(0x40000000);
-            c.drawOval(sx - 14, 540 + 1.65f * s - 6, sx + 14, 540 + 1.65f * s + 6, p);
-            // ball
-            p.setColor(BALLRED);
-            c.drawCircle(sx, sy, 12, p);
+        if (ph == Match.Phase.DELIVERY && m.releaseClock() > 0.02f) {
+            speed(c, d);
         }
-        if (ph == BoundaryModel.Phase.FLYING) {
-            float q = Math.max(0f, Math.min(1f, model.flyT));
-            float fx = 960 + model.flyX * 90;
-            float fy = 700 - model.flyY * 260 - q * 380;
-            p.setColor(BALLRED);
-            c.drawCircle(fx, Math.max(40, fy), 14, p);
+        if (ph == Match.Phase.INPLAY && s != null) {
+            speed(c, d);
+            float k = ss(0f, 0.18f, m.sinceHit());
+            shotCard(c, s, k);
+            runBar(c);
+            return;
+        }
+        if (ph == Match.Phase.DEAD) {
+            result(c, t);
         }
     }
 
-    private float proj(float z) {
-        return 540 + (z + 20f) * 12f;
+    private void speed(Canvas c, Delivery d) {
+        String a = d.kph + " km/h", b = d.variety.isEmpty() ? d.length : d.length + "  ·  " + d.variety;
+        float w = Math.max(width(a, bold, 40), width(b, semi, 24)) + 56;
+        float x = 1920 - 72 - w, y = 1080 - 48 - 112;
+        box(c, x, y, w, 112, 24, PANEL);
+        right(c, a, 1920 - 72 - 28, y + 52, bold, 40, WILLOW);
+        right(c, b, 1920 - 72 - 28, y + 90, semi, 24, LIME);
     }
 
-    private void drawStickFigure(Canvas c, float x, float y, float h, int col) {
-        p.setStrokeWidth(Math.max(4, h / 12f));
-        p.setColor(col);
-        c.drawLine(x, y - h * 0.45f, x, y, p);                       // body
-        c.drawLine(x - h * 0.16f, y, x + h * 0.16f, y, p);           // legs
-        c.drawLine(x - h * 0.28f, y - h * 0.25f, x + h * 0.28f, y - h * 0.25f, p); // arms
-        p.setColor(0xFFE8B98A);
-        c.drawCircle(x, y - h * 0.58f, h * 0.13f, p);
+    /** Shot name, and where on the early-late scale the swing landed. */
+    private void shotCard(Canvas c, Shot s, float k) {
+        float w = 620, h = s.block ? 96 : 150, x = 960 - w / 2, y = 1080 - 48 - h + (1 - k) * 60;
+        box(c, x, y, w, h, 26, alpha(PANEL_SOLID, k));
+        mid(c, s.name, 960, y + 62, bold, fit(s.name, bold, 50, w - 60), alpha(WILLOW, k));
+        if (s.block) {
+            return;
+        }
+        meter(c, s, 960 - 200, y + 92, 400, k);
+    }
+
+    private void meter(Canvas c, Shot s, float x, float y, float w, float k) {
+        box(c, x, y, w, 14, 7, alpha(0xFF2A4A43, k));
+        box(c, x + w * 0.36f, y, w * 0.28f, 14, 7, alpha(LIME, k));
+        float mx = x + w * s.meter;
+        box(c, mx - 5, y - 9, 10, 32, 5, alpha(WILLOW, k));
+        boolean good = "PERFECT".equals(s.timing) || "GOOD".equals(s.timing);
+        text(c, "EARLY", x - 96, y + 16, semi, 24, alpha("EARLY".equals(s.timing) ? CORAL : MUTED, k));
+        text(c, "LATE", x + w + 24, y + 16, semi, 24, alpha("LATE".equals(s.timing) ? CORAL : MUTED, k));
+        if (good) {
+            mid(c, s.timing, x + w / 2, y + 44, bold, 24, alpha(LIME, k));
+        }
+    }
+
+    /** Running between the wickets: what's been run and what the players can do. */
+    private void runBar(Canvas c) {
+        if (m.canRun() || m.running()) {
+            int n = m.ranThisBall();
+            boolean manual = !m.autoRun();
+            String s = null;
+            int bg = PANEL_SOLID, fg = WILLOW;
+            if (m.running()) {
+                s = m.goingBack() ? "Sent back!" : n == 0 ? "Running…" : "Back for " + (n == 1 ? "two" : n == 2 ? "three" : "more") + "…";
+                if (m.runQueued()) {
+                    s = "And another one!";
+                }
+            } else if (manual && !m.catchOn() && m.sinceHit() > 0.35f) {
+                float g = m.runMargin();
+                boolean safe = g > 0.35f, risky = g > -0.45f;
+                s = safe ? "RUN!  It's there" : risky ? "Quick single?  Risky" : "Wait";
+                bg = safe ? LIME : risky ? AMBER : PANEL_SOLID;
+                fg = safe || risky ? INK : WILLOW;
+            } else if (n > 0) {
+                s = n == 1 ? "One run" : n + " runs";
+            }
+            if (s != null) {
+                pill(c, s, 960, 810, bg, fg);
+            }
+        }
+    }
+
+    private void pill(Canvas c, String s, float cx, float cy, int bg, int fg) {
+        float size = 34, w = width(s, semi, size) + 72;
+        box(c, cx - w / 2, cy - 38, w, 76, 38, bg);
+        mid(c, s, cx, cy + 12, semi, size, fg);
+    }
+
+    private void result(Canvas c, float t) {
+        String v = m.lastSymbol();
+        boolean four = v.equals("4"), six = v.equals("6"), out = v.equals("W");
+        float in = ss(0f, 0.22f, t);
+        if (four || six || out) {
+            float slide = (1 - in) * 500;
+            int band = out ? CORAL : LIME;
+            float y = 566;
+            path.reset();
+            path.moveTo(-40 - slide, y);
+            path.lineTo(1250 - slide, y);
+            path.lineTo(1170 - slide, y + 230);
+            path.lineTo(-40 - slide, y + 230);
+            path.close();
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(alpha(band, 0.97f));
+            c.drawPath(path, p);
+            float size = out ? fit(m.headline(), bold, 180, 1000) : 210;
+            text(c, m.headline(), 84 - slide, y + 182, bold, size, INK);
+            box(c, 72 - slide, y + 246, Math.max(560, width(m.detail(), med, 34) + 64), 78, 22, PANEL_SOLID);
+            text(c, m.detail(), 104 - slide, y + 297, med, 34, WILLOW);
+            if (!m.kicker().isEmpty()) {
+                String k = m.kicker();
+                float w = width(k, bold, 30) + 48;
+                box(c, 72 - slide, y - 74, w, 60, 18, PANEL_SOLID);
+                text(c, k, 96 - slide, y - 34, bold, 30, band);
+            }
+            return;
+        }
+        Shot s = m.shot();
+        float w = Math.max(660, width(m.detail(), med, 32) + 100), x = 960 - w / 2, h = 176, y = 1080 - 48 - h + (1 - in) * 60;
+        box(c, x, y, w, h, 26, alpha(PANEL_SOLID, in));
+        mid(c, m.headline(), 960, y + 74, bold, fit(m.headline(), bold, 58, w - 60), alpha(v.equals("0") ? WILLOW : LIME, in));
+        mid(c, m.detail(), 960, y + 132, med, 32, alpha(MUTED, in));
+        if (s != null && !s.hit && !s.left) {
+            box(c, 960 - 330, y - 86, 660, 70, 22, alpha(PANEL_SOLID, in));
+            meter(c, s, 960 - 200, y - 60, 400, in);
+        }
+    }
+
+    // --------------------------------------------------------------- between balls
+    private void intro(Canvas c) {
+        float t = m.phaseTime(), in = ss(0f, 0.4f, t);
+        p.setShader(new LinearGradient(0, 560, 0, 1080, 0x00061614, 0xF2061614, Shader.TileMode.CLAMP));
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(Paint.Style.FILL);
+        c.drawRect(0, 560, 1920, 1080, p);
+        p.setShader(null);
+        text(c, "THE TARGET", 96, 742, bold, 34, alpha(LIME, in));
+        text(c, String.valueOf(m.target()), 90, 926, bold, 200, alpha(WILLOW, in));
+        float x = 90 + width(String.valueOf(m.target()), bold, 200) + 50;
+        text(c, "to win from " + m.overs() * 6 + " balls", x, 846, bold, 54, alpha(WILLOW, in));
+        text(c, m.maxWickets() + " wickets in hand  ·  " + title(Match.LEVELS[m.difficulty()]) + "  ·  " + (m.autoRun() ? "Auto run" : "Manual run")
+                + (m.players() == 2 ? "  ·  Two players" : ""), x, 910, med, 34, alpha(MUTED, in));
+    }
+
+    private void overBreak(Canvas c) {
+        float in = ss(0f, 0.25f, m.phaseTime());
+        float w = 1100, h = 420, x = 960 - w / 2, y = 330 + (1 - in) * 40;
+        box(c, x, y, w, h, 34, alpha(PANEL_SOLID, in));
+        text(c, m.kicker(), x + 56, y + 78, bold, 30, alpha(LIME, in));
+        text(c, m.headline(), x + 56, y + 160, bold, fit(m.headline(), bold, 66, w - 112), alpha(WILLOW, in));
+        text(c, m.detail(), x + 56, y + 214, med, fit(m.detail(), med, 30, w - 112), alpha(MUTED, in));
+        bars(c, x + 56, y + 390, w - 112, 130, in);
+    }
+
+    /** Runs per over as columns, with a tick for each over still to come. */
+    private void bars(Canvas c, float x, float base, float w, float h, float a) {
+        int n = m.overs(), done = (m.balls() + 5) / 6;
+        float step = w / n, top = 12;
+        for (int i = 0; i < done; i++) {
+            top = Math.max(top, m.overRuns(i));
+        }
+        for (int i = 0; i < n; i++) {
+            float cx = x + step * i, bw = Math.min(120, step - 24);
+            if (i < done) {
+                float bh = Math.max(8, h * m.overRuns(i) / top);
+                box(c, cx, base - 34 - bh, bw, bh, 10, alpha(LIME, a));
+                text(c, String.valueOf(m.overRuns(i)), cx + bw + 8, base - 34 - bh / 2 + 9, bold, 26, alpha(WILLOW, a));
+            } else {
+                box(c, cx, base - 42, bw, 8, 4, alpha(0xFF2A4A43, a));
+            }
+            text(c, String.valueOf(i + 1), cx, base, semi, 24, alpha(MUTED, a));
+        }
+    }
+
+    private static String title(String s) {
+        return s.isEmpty() ? s : s.charAt(0) + s.substring(1).toLowerCase(Locale.US);
+    }
+
+    // --------------------------------------------------------------- lobby
+    private void lobby(Canvas c) {
+        p.setShader(new LinearGradient(0, 0, 1180, 0, new int[]{0xFF061614, 0xFA061614, 0x00061614}, new float[]{0f, 0.74f, 1f}, Shader.TileMode.CLAMP));
+        p.setColor(0xFFFFFFFF);
+        p.setStyle(Paint.Style.FILL);
+        c.drawRect(0, 0, 1180, 1080, p);
+        p.setShader(null);
+        float x = 72;
+        text(c, "BOUNDARY", x - 4, 128, bold, 84, LIME);
+        text(c, "Your phone is the bat. Chase the target.", x, 176, med, 30, MUTED);
+
+        // pairing
+        box(c, x, 208, 800, 190, 26, 0xF00C2723);
+        text(c, "Open Boundary Companion on your phone and enter", x + 32, 254, med, 26, MUTED);
+        p.setLetterSpacing(0.08f);
+        text(c, code, x + 28, 352, bold, 96, WILLOW);
+        p.setLetterSpacing(0f);
+        if (!tvName.isEmpty()) {
+            right(c, tvName, x + 768, 318, semi, fit(tvName, semi, 28, 250), WILLOW);
+            right(c, address.isEmpty() ? "Not on Wi-Fi" : address, x + 768, 354, med, 24, address.isEmpty() ? AMBER : MUTED);
+        }
+        // players
+        for (int i = 0; i < 2; i++) {
+            float px = x + i * 408;
+            String n = phones == null ? null : phones.phoneName(i);
+            boolean on = n != null;
+            box(c, px, 414, 392, 100, 22, on ? 0xFF14403A : 0xC80C2723);
+            dot(c, px + 36, 464, 11, on ? LIME : 0xFF46605A);
+            text(c, "PLAYER " + (i + 1), px + 64, 454, bold, 26, on ? WILLOW : MUTED);
+            String sub = on ? n : i == 0 ? "Waiting for a phone" : "Optional second phone";
+            text(c, sub, px + 64, 490, med, fit(sub, med, 26, 300), on ? LIME : MUTED);
+        }
+        // settings
+        String[] it = items();
+        String f = focused();
+        String[] lab = {"Overs", "Level", "Running", "Timing help", m.players() == 2 ? "Player 1 bats" : "You bat", "Player 2 bats"};
+        String[] val = {m.overs() + " overs", title(Match.LEVELS[m.difficulty()]), m.autoRun() ? "Auto" : "Manual", m.assist() ? "On" : "Off",
+                m.leftHanded(0) ? "Left-handed" : "Right-handed", m.leftHanded(1) ? "Left-handed" : "Right-handed"};
+        float y = 534;
+        for (int i = 1; i < it.length; i++) {
+            boolean on = it[i].equals(f);
+            box(c, x, y, 800, 58, 18, on ? 0xFF1C4A43 : 0xB00C2723);
+            if (on) {
+                outline(c, x, y, 800, 58, 18, 4, WILLOW);
+            }
+            text(c, lab[i - 1], x + 32, y + 39, med, 28, on ? WILLOW : MUTED);
+            String v = val[i - 1];
+            float vw = width(v, bold, 28);
+            right(c, v, x + 736, y + 39, bold, 28, on ? LIME : WILLOW);
+            if (on) {
+                chevron(c, x + 716 - vw, y + 29, -1);
+                chevron(c, x + 762, y + 29, 1);
+            }
+            y += 66;
+        }
+        button(c, "START THE CHASE", x, 966, 520, true, "start".equals(f));
+        boolean any = phones != null && phones.phoneName(0) != null;
+        if (!any) {
+            text(c, "No phone? Play with this remote.", x + 556, 1018, med, 26, MUTED);
+        } else {
+            String say = "The batter copies you. Try a swing.";
+            float w = width(say, semi, 28) + 56;
+            box(c, 1920 - 72 - w, 1080 - 48 - 64, w, 64, 32, PANEL);
+            text(c, say, 1920 - 72 - w + 28, 1080 - 48 - 22, semi, 28, WILLOW);
+        }
+    }
+
+    private void chevron(Canvas c, float x, float y, int dir) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(5);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(LIME);
+        c.drawLine(x - 5 * dir, y - 10, x + 5 * dir, y, p);
+        c.drawLine(x + 5 * dir, y, x - 5 * dir, y + 10, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // --------------------------------------------------------------- full time
+    private void finished(Canvas c) {
+        float in = ss(0f, 0.5f, m.phaseTime());
+        c.drawColor(alpha(0xD6061614, in));
+        boolean won = m.won();
+        text(c, m.kicker(), 96, 150, bold, 32, won ? LIME : CORAL);
+        text(c, m.headline(), 90, 300, bold, 160, WILLOW);
+        text(c, m.detail(), 96, 362, med, 36, MUTED);
+
+        text(c, m.runs() + "/" + m.wickets(), 96, 488, bold, 84, won ? LIME : WILLOW);
+        float sx = 96 + width(m.runs() + "/" + m.wickets(), bold, 84) + 28;
+        text(c, "from " + m.oversText() + " overs", sx, 456, med, 30, MUTED);
+        text(c, "chasing " + m.target(), sx, 492, med, 30, MUTED);
+
+        String[] l = {"FOURS", "SIXES", "LONGEST SIX", "RUN OUTS"};
+        String[] v = {"" + m.fours(), "" + m.sixes(), m.longest() == 0 ? "–" : m.longest() + " m", "" + m.runOuts()};
+        for (int i = 0; i < 4; i++) {
+            float x = 96 + i * 232;
+            box(c, x, 530, 216, 124, 22, PANEL_SOLID);
+            text(c, l[i], x + 24, 574, semi, 24, MUTED);
+            text(c, v[i], x + 24, 630, bold, 44, WILLOW);
+        }
+        // batting card: whoever has faced a ball
+        float y = 714;
+        int row = 0;
+        for (Batter b : m.battingOrder()) {
+            if (b.balls == 0 && !b.out && b != m.striker() && b != m.nonStriker() || row >= 4) {
+                continue;
+            }
+            text(c, b.name, 96, y, semi, 30, b.out ? MUTED : WILLOW);
+            text(c, b.out ? title(b.howOut) : "not out", 330, y, med, 26, MUTED);
+            right(c, String.valueOf(b.runs), 640, y, bold, 32, WILLOW);
+            text(c, "(" + b.balls + ")", 654, y, reg, 26, MUTED);
+            row++;
+            y += 48;
+        }
+        String f = focused();
+        button(c, "PLAY AGAIN", 96, 946, 380, true, "again".equals(f));
+        button(c, "MAIN MENU", 506, 946, 340, false, "lobby".equals(f));
+        wagonWheel(c, 1440, 500, 330);
+    }
+
+    /** Every scoring shot of the innings, all the way round the wicket. */
+    private void wagonWheel(Canvas c, float cx, float cy, float rad) {
+        dot(c, cx, cy, rad + 12, 0xF0061614);
+        dot(c, cx, cy, rad, 0xFF1B6A35);
+        dot(c, cx, cy, rad * 0.72f, 0xFF1F7539);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(5);
+        p.setColor(WILLOW);
+        c.drawCircle(cx, cy, rad * 0.965f, p);
+        float k = rad * 0.965f / Field.ROPE, bx = cx, by = cy + 8.5f * k;
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (float[] w : m.wagon()) {
+            int n = (int) w[3];
+            if (n == 0) {
+                continue;
+            }
+            float x = w[1], z = w[2], l = (float) Math.sqrt(x * x + z * z);
+            if (l > Field.ROPE) {
+                x *= Field.ROPE / l;
+                z *= Field.ROPE / l;
+            }
+            p.setStrokeWidth(n >= 4 ? 8 : 5);
+            p.setColor(n == 6 ? CORAL : n == 4 ? LIME : 0xCCF6F8EE);
+            c.drawLine(bx, by, cx + x * k, cy + z * k, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        box(c, cx - 2.5f * k, cy - 11f * k, 5f * k, 22f * k, 3, 0xFFD9BE86);
+        float y = cy + rad + 66;
+        int[] col = {0xCCF6F8EE, LIME, CORAL};
+        String[] t = {"1, 2, 3", "Fours", "Sixes"};
+        float x = cx - 250;
+        for (int i = 0; i < 3; i++) {
+            box(c, x, y - 14, 40, 10, 5, col[i]);
+            text(c, t[i], x + 54, y, semi, 28, WILLOW);
+            x += 190;
+        }
+        mid(c, "YOUR SHOTS", cx, cy - rad - 34, bold, 30, LIME);
+    }
+
+    // --------------------------------------------------------------- paused
+    private void paused(Canvas c) {
+        c.drawColor(0xB8061110);
+        float w = 1000, h = 520, x = 960 - w / 2, y = 280;
+        box(c, x, y, w, h, 36, PANEL_SOLID);
+        boolean lost = !lostPlayer.isEmpty();
+        text(c, lost ? lostPlayer + " DROPPED OUT" : "PAUSED", x + 64, y + 90, bold, 32, lost ? CORAL : LIME);
+        text(c, lost ? "Waiting for the phone" : m.needed() + " needed off " + m.ballsLeft(), x + 64, y + 170, bold, 64, WILLOW);
+        String[] l = lost ? new String[]{"Open Boundary Companion again and it will reconnect by itself.", "Check the phone is on the same Wi-Fi as this TV."}
+                : new String[]{"If a ball was on its way, it will be bowled again.", "Tap Resume on your phone, or press OK here."};
+        text(c, l[0], x + 64, y + 236, med, 30, MUTED);
+        text(c, l[1], x + 64, y + 282, med, 30, MUTED);
+        String f = focused();
+        String first = !lost ? "RESUME" : m.players() == 2 ? "ONE PHONE" : "USE REMOTE";
+        button(c, first, x + 64, y + 366, 400, true, !"lobby".equals(f));
+        button(c, "MAIN MENU", x + 494, y + 366, 360, false, "lobby".equals(f));
     }
 }

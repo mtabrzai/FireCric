@@ -1,192 +1,127 @@
-# Boundary — Requirement Document (v2.5)
+# Boundary: requirements (v4.0)
 
-This document captures the complete, current requirement for the **Boundary**
-cricket game (Fire TV app + phone-bat companion), as agreed with the product
-owner. It is the source of truth for what the game must do and look like.
-The implementation lives in `boundary/` (TV) and `boundary-remote/` (phone).
+Boundary is a cricket game for Fire TV. You stand in front of the TV holding your phone like a
+bat, and the batter on screen does what you do.
 
-## 1. Product
+These are the owner's requirements from 30 December 2026, written as things that can be checked.
+The numbers (R1 to R10) are used by the automatic checks in `tools/verify/`, which print a pass or
+a fail for each. Requirements from earlier versions are in
+[`docs/requirement-history.md`](docs/requirement-history.md).
 
-Two Android apps that play together over the same Wi-Fi:
+## R1. It looks like real cricket
 
-- **`boundary/` — Fire TV app** (Fire OS 6+, minSdk 22, targetSdk 28, leanback).
-  Renders the 3D cricket scene, runs the game, hosts the pairing server.
-- **`boundary-remote/` — phone companion** (minSdk 21, targetSdk 34).
-  Becomes the bat: tilt left/right to angle the bat; SWING button or flick for
-  a deliberate shot.
+The app and the ground must be very, very appealing: like watching a real match.
 
-Protocol (unchanged): TV listens on TCP 8771 + UDP 8772
-(`FIRECALC_DISCOVER` probe). Phone → TV: `MOVE dx dy`, `SWING`/`=`/`CLICK`,
-`S`, `C`, `PING`. TV → phone: `PONG` or `YOU: r/w` + overs.
+- Full 3D ground: floodlit stadium, crowd, mown outfield, worn pitch, rope and boundary boards.
+- Real-looking people: batters, bowler, keeper, fielders and umpires with body shape, kit, faces
+  and shadows, moving from motion capture.
+- Television camera work: behind the batter for the ball, then following the shot, the run-out,
+  the catch or the umpire's signal.
+- Sound: bat, stumps and a crowd that reacts.
+- The phone app looks like part of the same game.
 
-## 2. Design reference (source of truth for look & feel)
+**Done when** every key moment (menu, ball, hit, four, six, wicket, result) is drawn without errors
+and a person has looked at the pictures.
 
-The design visual **`design/boundary-face-the-delivery.svg`**
-("02 · Boundary — Face the delivery") defines the look of the in-play screen:
+## R2. Hit the ball anywhere, 360 degrees
 
-- Stadium render as the backdrop (embedded in the SVG; extracted to
-  `res/drawable/bg_3d.png`, 1024×512 POT, by `boundary/tools/gen_bg3d.py`).
-- Palette: deep green-black background `#060F0E`, panel `#091C19`/`#132D25`,
-  lime `#D7FF67`, willow `#F6F8EE`, muted `#AEBFB7`, ball red `#F15D4D`/`#D33B40`.
-- Top bar: BOUNDARY wordmark + "CRICKET. IN YOUR HANDS.", centre score panel
-  (`YOU r/w`, `OVERS o.b / 5`), connection pill.
-- Bottom bar: ball counter, phase label, hint line, LAST 3 BALLS rings.
-- In-play: delivery tag with bowling-phase label, "SWING NOW" prompt,
-  contact ring, shot-breakdown result panel, innings-complete stats.
+- The ball goes the way the phone was swung: straight, square, fine, behind the wicket, either side.
+- This is controlled from the phone.
 
-The rendered game must match this visual: same palette, same panel layout,
-same copy tone, stadium always visible behind the action.
+**Done when** swings in all directions, 15 degrees apart, send the ball that way, and runs can be
+scored in every direction.
 
-## 3. Gameplay requirements (v2.5)
+## R3. The phone is the bat
 
-### 3.1 Five overs with a distinct bowling phase per over
+- The player stands and holds the phone as he would hold a bat.
+- Every movement of the phone shows on the TV straight away: the bat, and the batter's hands, arms
+  and body with it.
+- Setting up takes two steps: point the phone at the TV, then hold it down like a bat.
+- The phone finds the TV by itself, and is paired once with the 6-digit code on the TV. After that it
+  reconnects by itself.
+- The phone buzzes when the ball is hit.
 
-The innings is **5 overs / 30 balls** (or 3 wickets, whichever comes first).
-Each over is a specific, labelled bowling phase — one over the ball pitches
-and carries, the next it might spin, and so on:
+**Done when** the bat on the TV stays within a few degrees of the phone, every real swing is noticed,
+lifting the bat back or fidgeting is not taken for a shot, and the phone stays connected however long
+the player stands still.
 
-| Over | Phase | Character | Release→bat | Behaviour |
-|------|-------|-----------|-------------|-----------|
-| 1 | **PACE** | straight and true | ~1.5 s | classic lengths, minimal wobble |
-| 2 | **SPIN** | slower, grips and turns | ~1.85 s | flighted, wider wobble, sharp lateral kick off the pitch |
-| 3 | **SWING** | curls in the air | ~1.65 s | lateral in-air drift before it pitches |
-| 4 | **BOUNCE** | short-pitch barrage | ~1.55 s | mostly SHORT deliveries, chest-high rise |
-| 5 | **DEATH** | fast, full, frantic | ~1.3 s | yorker-heavy, fastest ball of the innings |
+## R4. Running: automatic or your own
 
-- The HUD shows the current over label at all times (bottom bar) and above
-  the delivery tag (e.g. `OVER 2/5 · SPIN` plus the phase description).
-- Delivery mix (YORKER / GOOD LENGTH / SHORT / FULL TOSS) is weighted per over.
-- The innings-complete screen lists the innings over by over with each over's
-  bowling phase.
+- **Auto run:** the batters take the safe runs themselves.
+- **Manual run:** tap RUN on the phone (or press volume up) to go, tap again for another run, and tap
+  GO BACK (or volume down) before the batters cross. The colour shows whether it is safe.
+- Fielders pick up and throw at once, to the end in danger.
+- Batters who are short of the crease when the stumps are broken are **run out**.
 
-### 3.2 Proper cricket look (visible bowler, stadium, batsman, bat shape)
+**Done when** no run happens without a tap in manual, rash running gets batters run out, sensible
+running scores, and fielders throw within about a second of picking up.
 
-- **Stadium**: the design stadium render is the always-visible backdrop
-  (3D textured background + procedural grass/pitch in the GL scene; the same
-  backdrop drives the 2D fallback).
-- **Bowler**: fully visible, with an animated run-up from the top of his mark
-  and a windmilling bowling arm that releases the ball from ~2 m.
-- **Batsman**: visible at the crease, kit colours per design, with a live
-  backlift stance between balls.
-- **Bat shape**: a proper cricket bat — cane handle with rubber grip, willow
-  blade with a visible spine wedge, shoulders tapering to the handle, rounded
-  toe — in the 3D scene and in the 2D fallback. Not a stick or a plank.
-- **Ball**: sphere with seam texture, ~1.2 rev/s seam spin, dust puff + shock
-  ring at the bounce, ghost trail along the real trajectory, ground shadow
-  that meets the ball exactly at the bounce.
-- **Camera**: broadcast-style — subtle push-in on the delivery, pan/pull-back
-  following the struck ball.
+## R5. Different balls need different strokes
 
-### 3.3 Bat angle review — the ball must meet the bat easily
+- Hitting straight every time must not always go for 4 or 6.
+- Fast, spin, swing, short and yorker balls each suit some strokes and not others. For example, pull
+  or cut a short ball, drive a full one, and just keep a yorker out.
+- Timing matters, and the captain moves fielders to where you keep scoring.
 
-- The resting/stance bat points at ~85% of the commanded tilt (was ~50%), so
-  the visible blade tracks the phone's tilt closely and aiming reads true.
-- Contact tolerance is widened from ±18° to **±30°** of the ball line: a
-  comfortably-angled bat meets the ball, giving more hits and fewer cheap dots.
-- The deliberate-swing window (SWING button/flick) covers from just before the
-  pitch marker to the bat line.
-- Contact remains automatic when the ball reaches the bat line; quality bands
-  (PERFECT/GOOD/EARLY/LATE) and the early-on-a-short-ball caught rule stay.
-- Tilt control stays a no-shake EMA glide within the ±60° / 120° forward zone.
+**Done when** the same straight hit gives a mix of results, the right stroke for the ball scores
+clearly more boundaries than the wrong one, and good timing scores clearly more than poor timing.
 
-### 3.4 Shot outcome
+## R6. Chase a target
 
-- Runs banded by hit distance: 1 / 2 / 3 / 4 / 6 (`bandRuns`).
-- A dot ball only when the bat angle misses the widened ±30° line.
-- Innings ends at 30 balls or 3 wickets; game-over screen shows totals,
-  4s/6s, longest shot and the over-by-over log.
+- Every match is a chase: a target, a number of balls, a number of wickets.
+- The target, runs needed and balls left are always on the TV.
+- 2, 5 or 10 overs; easy, medium or hard bowling.
 
-## 4. Non-goals / unchanged
+**Done when** every match ends with the right result, and harder levels set bigger targets.
 
-- Game logic is pure Java (`BoundaryModel`) — no Android types — and is
-  covered by the regression suite (`tools/TestBoundary.java`, 23 checks:
-  format, run bands, over-phase order, per-over travel time, wobble bounds,
-  angle clamps, no-shake glide, easy-contact band, innings completion,
-  wire protocol incl. UDP discovery, MotionMapper deadzone/flush).
-- Remote app feature set is unchanged (v1.2).
-- Binary assets are generated, not committed (gen_assets.py / gen_bg3d.py).
+## R7. One player or two, batting only
 
-## 5. Acceptance criteria
+- The computer always bowls and fields.
+- **Two players** bat together as partners, one at each end, each with his own phone, chasing one
+  target. Either can call the run and either can be run out.
+- A second player can join or leave without restarting anything.
 
-1. Clean clone + asset generation builds both APKs exactly as released.
-2. All 23 regression checks pass.
-3. On the TV, every over announces its phase; spin visibly turns, swing
-   visibly curves, bounce over keeps it short, death over is fast and full.
-4. The scene shows bowler, batsman, stadium, and a properly-shaped bat;
-   screen layout matches the design visual.
-5. Tilting the phone visibly aims the bat the same way, and modest angles
-   (~±15°) still hit the ball.
+**Done when** strike changes follow the laws, both players bat, and a dropped phone pauses the match
+and can come back to the same place.
 
-## 6. v2.6 addendum — "face the delivery" review fixes
+## R8. Field map in the top right corner
 
-Feedback addressed (design not incorporated, bat appearing to rotate 360°,
-people not visible, game confined to part of the screen):
+- A map of the ground, top right, shows where every fielder stands, live, and where the ball goes.
+- The field changes with the bowler and the match.
 
-1. **Full-bleed design backdrop** — the opaque grass plane is gone. The
-   design's stadium render fills the screen edge-to-edge; a translucent tan
-   pitch strip (alpha 0.88) with a dark seating skirt and a popping-crease
-   line is laid centred on top, so the whole screen reads as the game in the
-   design's composition.
-2. **Bat swing rebuilt on batting biomechanics** (per published coaching
-   research: lateral backlift toward the slips, downswing, impact with the
-   face angled into the line of the ball, controlled wrap):
-   - backlift: yaw −30° (toward the slips), elevation 42°, face open 24°;
-   - contact (t = 0.5): yaw exactly the commanded angle (weight 1.0),
-     elevation 0, roll 0 → the blade FACE squares up and meets the ball;
-   - wrap: yaw +45° max, elevation +30°, roll −16° — total sweep < 90°,
-     never a rotation; ghost trail cut to 2 low-alpha frames.
-   - The 2D fallback mirrors the same keyframes (swingPose2D).
-3. **People clearly visible** — batsman and bowler drawn with skin-tone
-   heads, helmets, white pads and gloves over the kit; the bowler now runs
-   in close (z −12.5 → −7) before releasing, and the camera sits tight over
-   the batsman's shoulder (eye 0.9, 1.55, 2.9) so both figures fill the
-   frame.
-4. **Shot-result panel made translucent** (0x66132D25) so the 3D scene stays
-   visible between balls; the panel's layout is unchanged.
-5. Framing per owner's choices: full-bleed backdrop composition, automatic
-   contact retained, batsman + bowler (no extra fielders), result panel kept
-   full-size but transparent.
+**Done when** every fielder's dot is where that fielder stands, during the ball and during the
+fielding.
 
-Version: TV v2.6 (versionCode 11); remote unchanged (v1.2, versionCode 3).
+## R9. Skills, and checking more than once
 
-## 7. v3.0 — Figma design fidelity & effortless phone control
+- One Claude skill holds these requirements; a separate skill holds the verification.
+- Everything is verified several times over with different matches before it is released.
 
-This version brings the production implementation into complete alignment with the
-Boundary Figma designs (`zQwYQprRnZaRDvDk77lWF3`):
+**Done when** `tools/verify/run.sh 3` passes: three full rounds, each with different matches.
 
-1. **Exhibition-Quality Photo-Composite 2.5D Scene**:
-   - Replaced procedural OpenGL blocks with high-resolution Figma stadium artwork and players.
-   - Dynamic bat tracking with smooth angle interpolation and biomechanical swing keyframes.
-   - Realistic ball visuals: release silhouette, pitch-marker ellipse ring with ground shadow, contact burst, and curved flight trail.
+## R10. Delivered in the repository, with the apps
 
-2. **Figma UI & Typography**:
-   - Palette: deep green-black `#060F0E`, dark green panels `#132D25`, lime `#D7FF67`, willow `#F6F8EE`, muted `#AEBFB7`, coral `#FF895E`.
-   - All 14 Figma screens implemented: Lobby with 6-digit code, In-Play delivery, SIX / Shot Breakdown with 120° forward field arc, Dot Ball, Caught / Wicket with early/late timing meter, Innings Complete summary, Game Paused overlay, and Phone Companion screens.
+- The code goes into this repository through a pull request that is merged to `main`.
+- Both apps, TV and phone, are built as APK files and kept in `releases/<version>/`. Older versions
+  stay there.
+- Both apps are signed with the same key every time, so that an update installs over the old one.
 
-3. **Effortless Phone Pairing & Control**:
-   - Automatic UDP discovery: Phone locates Fire TV on the Wi-Fi network instantly.
-   - 6-digit code confirmation: Displayed in large type on TV, confirmed on phone.
-   - Drift-free absolute roll tracking: Eliminates gyro drift; ±60° hitting zone mapped 1:1.
-   - Low-latency persistent TCP connection: Instant response, state pushes, and haptic feedback.
-   - Auto-reconnect: Reconnects seamlessly if connection drops or when reopening the companion app.
+**Done when** the APKs in `releases/` are the version in the source, are signed, and install on the
+oldest systems they claim (Fire OS 5 for the TV, Android 5.0 for the phone).
 
-4. **Fire TV Remote Usability**:
-   - Full D-Pad navigation support (OK, Play/Pause, Back) for TV-only control.
+## Not included
 
-Version: TV v3.0 (versionCode 12); Remote v2.0 (versionCode 4).
+- Bowling or fielding by players, playing over the internet, and iPhone.
 
-## 8. v3.1 — 100% Live 3D Pitching, Bounce vs Non-Bounce & 2-Axis Bat Control
+## What the automatic checks cannot tell
 
-1. **Zero Static Screenshot Crops — 100% Live 3D Scene**:
-   - Removed baked screenshot backgrounds/sprites (`bg_stadium.png`, `batsman_close.png`, `bowler_delivery.png`).
-   - Restored and upgraded `GlSceneView` (OpenGL ES 2.0 on Fire TV) alongside a matching Three.js 3D stadium engine on Web, rendering a live floodlit stadium bowl, mowed turf, clay pitch, 3D wooden stumps & bails (with physical knockback on `BOWLED`), umpire, fielders, animated bowler run-up & windmilling release, and articulated batsman + 3D willow bat.
-2. **Real 3D Ball Pitching — Bouncing vs Non-Bouncing (`FULL TOSS`)**:
-   - `FULL TOSS` (`willBounce() == false`) travels through the air on the full without touching the pitch, indicated by an aerial target reticle.
-   - `YORKER` pitches at the toes and skids low (`< 0.28 m`), `GOOD LENGTH` bounces mid-pitch to stump/waist height (`0.55–0.88 m`), and `SHORT` pitches early and rises chest-high (`> 1.05 m`).
-   - `SPIN` grips and turns sharply after pitching; `SWING` curves laterally in the air before pitching.
-3. **2-Axis Phone Bat Positioning + Strike & Outfield Flight**:
-   - Roll (`±60°`) aims bat line & direction; Pitch (`±30°`) adjusts bat height & footwork (`LOW` front-foot yorker dig ↔ `MID` drive ↔ `HIGH` back-foot pull/cut).
-   - `TILT\t<lineDeg>\t<heightNorm>` protocol v3.1, accelerometer gravity fallback for non-gyro phones, `HittingZoneView` 2-axis visualizer, toggleable `Smart Assist` vs `Pro Timing`, `BOWLED` stump collisions, `CAUGHT` skyers, and mandatory 3D `FLYING` camera tracking on hits.
-   - Covered by **61/61** automated regression checks in `tools/TestBoundary.java`.
+They run the real code of both apps, with a simulated player holding a simulated phone, but not a
+real Fire TV or phone. Try these on real devices after each release:
 
-Version: TV v3.1 (versionCode 13); Remote v2.1 (versionCode 5).
+1. The TV app opens and the picture is smooth. It lowers its own resolution on a slow stick.
+2. The phone finds the TV and pairs.
+3. After pointing and holding down, the bat on the TV follows the phone, and left is left.
+4. Ten balls of ordinary swinging: the timing feels fair by about the fifth ball. The game learns the
+   TV's delay as you play.
+5. Manual running with thumb taps and with the volume keys.
+6. Two phones together.

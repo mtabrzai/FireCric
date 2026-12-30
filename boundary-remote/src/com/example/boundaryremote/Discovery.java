@@ -1,105 +1,94 @@
 package com.example.boundaryremote;
 
-import android.content.Context;
-import android.net.wifi.WifiManager;
-
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
-/**
- * UDP discovery of Boundary TVs on the local Wi-Fi.
- *
- * Broadcasts the v3 probe on port 8772 (with a MulticastLock held for the
- * probe, because many devices filter broadcast traffic otherwise) and
- * collects `BOUNDARY 3 <ip> <port> <tvName>` replies. The pairing code is
- * never broadcast; it is only exchanged over the TCP session.
- */
-public class Discovery {
+/** Finds Boundary TVs on the Wi-Fi by asking every device who is there. No Android types. */
+public final class Discovery {
+    private static final Charset UTF8 = Charset.forName("UTF-8");
 
-    /** One discovered TV. */
-    public static class TvInfo {
-        public final String ip;
-        public final int port;
-        public final String name;
-
-        public TvInfo(String ip, int port, String name) {
-            this.ip = ip;
-            this.port = port;
-            this.name = name;
-        }
-    }
-
-    public interface Callback {
-        void onTvsFound(List<TvInfo> tvs);
-    }
-
-    private final WifiManager wifi;
-
-    public Discovery(Context ctx) {
-        wifi = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-    }
-
-    /**
-     * Runs one discovery sweep (blocking; call from a background thread).
-     * Replies are de-duplicated by ip. Always invokes cb (possibly empty).
-     */
-    public void probe(final Callback cb) {
-        WifiManager.MulticastLock lock = null;
+    /** One search of about a second; blocking, so call it from a background thread. */
+    public static List<Brain.Tv> sweep(int udpPort) {
+        Map<String, Brain.Tv> found = new LinkedHashMap<String, Brain.Tv>();
+        DatagramSocket s = null;
         try {
-            if (wifi != null) {
-                lock = wifi.createMulticastLock("boundary-discovery");
-                lock.setReferenceCounted(false);
-                lock.acquire();
-            }
-            List<TvInfo> found = new ArrayList<TvInfo>();
-            DatagramSocket sock = new DatagramSocket();
-            sock.setBroadcast(true);
-            sock.setSoTimeout(900);
-            byte[] req = Protocol.DISCOVER_REQUEST.getBytes("UTF-8");
-            InetAddress bcast = InetAddress.getByName("255.255.255.255");
-            sock.send(new DatagramPacket(req, req.length, bcast, Protocol.DEFAULT_UDP_PORT));
-            byte[] buf = new byte[256];
-            long deadline = System.currentTimeMillis() + 1200;
-            while (System.currentTimeMillis() < deadline) {
-                DatagramPacket p = new DatagramPacket(buf, buf.length);
-                try {
-                    sock.receive(p);
-                } catch (SocketTimeoutException ste) {
-                    break;
-                }
-                String line = new String(p.getData(), 0, p.getLength(), "UTF-8").trim();
-                String[] f = Protocol.parseDiscoverReply(line);
-                if (f == null || f.length < 4) {
-                    continue;
-                }
-                try {
-                    TvInfo tv = new TvInfo(f[1], Integer.parseInt(f[2]), f[3]);
-                    boolean dup = false;
-                    for (TvInfo t : found) {
-                        if (t.ip.equals(tv.ip)) {
-                            dup = true;
-                            break;
-                        }
+            s = new DatagramSocket();
+            s.setBroadcast(true);
+            s.setSoTimeout(120);
+            byte[] ask = Protocol.DISCOVER_REQUEST.getBytes(UTF8);
+            List<InetAddress> to = broadcasts();
+            byte[] buf = new byte[512];
+            for (int round = 0; round < 3; round++) {              // broadcasts are easily lost
+                for (InetAddress a : to) {
+                    try {
+                        s.send(new DatagramPacket(ask, ask.length, a, udpPort));
+                    } catch (IOException ignored) {
+                        // this network does not allow it; the others may
                     }
-                    if (!dup) {
-                        found.add(tv);
+                }
+                double until = SessionClient.now() + 320;
+                while (SessionClient.now() < until) {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    try {
+                        s.receive(p);
+                    } catch (SocketTimeoutException e) {
+                        continue;
                     }
-                } catch (NumberFormatException ignored) {
+                    String[] f = Protocol.parseDiscoverReply(new String(p.getData(), 0, p.getLength(), UTF8));
+                    if (f == null) {
+                        continue;
+                    }
+                    String host = p.getAddress().getHostAddress();  // where it really came from
+                    int port;
+                    try {
+                        port = Integer.parseInt(f[2]);
+                    } catch (NumberFormatException e) {
+                        continue;
+                    }
+                    if (f[0].equals(String.valueOf(Protocol.VERSION)) && !found.containsKey(host)) {
+                        found.put(host, new Brain.Tv(f[3].isEmpty() ? "Fire TV" : f[3], host, port));
+                    }
                 }
             }
-            sock.close();
-            cb.onTvsFound(found);
-        } catch (IOException e) {
-            cb.onTvsFound(new ArrayList<TvInfo>());
+        } catch (IOException ignored) {
+            // no network: an empty list says it all
         } finally {
-            if (lock != null && lock.isHeld()) {
-                lock.release();
+            if (s != null) {
+                s.close();
             }
         }
+        return new ArrayList<Brain.Tv>(found.values());
+    }
+
+    private static List<InetAddress> broadcasts() throws IOException {
+        List<InetAddress> l = new ArrayList<InetAddress>();
+        l.add(InetAddress.getByName("255.255.255.255"));
+        Enumeration<NetworkInterface> n = NetworkInterface.getNetworkInterfaces();
+        while (n != null && n.hasMoreElements()) {
+            NetworkInterface i = n.nextElement();
+            if (!i.isUp() || i.isLoopback()) {
+                continue;
+            }
+            for (InterfaceAddress a : i.getInterfaceAddresses()) {
+                if (a.getBroadcast() != null && !l.contains(a.getBroadcast())) {
+                    l.add(a.getBroadcast());
+                }
+            }
+        }
+        return l;
+    }
+
+    private Discovery() {
     }
 }
