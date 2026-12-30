@@ -1,106 +1,77 @@
 package com.example.boundary;
 
 import android.app.Activity;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-
+import android.util.Log;
 import android.view.KeyEvent;
-import android.view.ViewGroup;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
-import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
+import com.example.boundary.game.Match;
+import com.example.boundary.scene.RemoteBat;
+import com.example.boundary.scene.Scene;
 
-/**
- * Boundary TV (v3.1) — the live 3D scene under the Figma-exact HUD.
- *
- * Layers a {@link GlSceneView} (procedural floodlit stadium, bowler, batsman,
- * pitching ball) beneath a {@link HudView} overlay, runs the fixed-step game
- * loop, hosts the pairing {@link SessionServer} (6-digit code, persistent
- * TCP, state pushes), reacts to phone commands and the Fire TV D-pad, and
- * broadcasts EVENTs to the phone on delivery/hit/wicket moments.
- */
-public class MainActivity extends Activity implements SessionServer.Listener {
+import java.util.Random;
 
-    private BoundaryModel model;
-    private GlSceneView gl;
+/** Boundary on the TV: joins the game logic to the 3D scene, the screens, the sound and the remote. */
+public class MainActivity extends Activity implements GameView.Host, Console.Screen, HudView.Phones {
+
+    private final Match match = new Match();
+    private final RemoteBat remoteBat = new RemoteBat();
+    private final Console console = new Console(match, remoteBat, this);
+    private Scene scene;
+    private GameView view;
     private HudView hud;
+    private SoundBank sound;
     private SessionServer server;
-
-    private static class Cmd {
-        final String[] msg;
-        final int slot;
-
-        Cmd(String[] m, int s) {
-            msg = m;
-            slot = s;
-        }
-    }
-
-    private final ConcurrentLinkedQueue<Cmd> commands = new ConcurrentLinkedQueue<Cmd>();
-    private Thread loop;
-    private volatile boolean running;
-
-    private BoundaryModel.Phase lastPhase = BoundaryModel.Phase.LOBBY;
-    private boolean lastBouncedForEvent;
-
-    private String demoState;
+    private SharedPreferences prefs;
+    private float loud;
+    private double lastFrame, lastHud;
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        getWindow().setFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
-        model = new BoundaryModel(1920f, 1080f);
-        model.reset();
-
-        FrameLayout root = new FrameLayout(this);
-        root.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        hud = new HudView(this);
-        hud.setModel(model);
-
-        try {
-            gl = new GlSceneView(this);
-            gl.setModel(model);
-            root.addView(gl);
-        } catch (Throwable t) {
-            gl = null; // fall back to the 2D scene inside HudView
-        }
-        hud.setField2D(gl == null);
-        root.addView(hud);
-        hud.setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null);
-        setContentView(root);
-
-        // pairing: stable 6-digit code in preferences, friendly TV name
-        SharedPreferences prefs = getSharedPreferences("boundary", MODE_PRIVATE);
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prefs = getSharedPreferences("boundary", MODE_PRIVATE);
         String code = prefs.getString("code", null);
-        if (code == null) {
-            code = PairingCode.newCode(new java.util.Random());
+        if (code == null || PairingCode.digits(code).length() != 6) {
+            code = PairingCode.newCode(new Random());
             prefs.edit().putString("code", code).apply();
         }
+        match.setOvers(prefs.getInt("overs", 5));
+        match.setDifficulty(prefs.getInt("level", 0));
+        match.setAutoRun(prefs.getBoolean("auto", true));
+        match.setAssist(prefs.getBoolean("assist", true));
+        match.setLeftHanded(0, prefs.getBoolean("left0", false));
+        match.setLeftHanded(1, prefs.getBoolean("left1", false));
+
+        hud = new HudView(this, match);
+        hud.setPhones(this);
         hud.setPairing(PairingCode.display(code), tvName());
+        scene = new Scene(getAssets(), match, remoteBat);
+        FrameLayout root = new FrameLayout(this);
+        float hz = getWindowManager().getDefaultDisplay().getRefreshRate();
+        view = new GameView(this, scene, this, prefs.getInt("tier", 1), prefs.getBoolean("settled", false), hz);
+        root.addView(view);
+        root.addView(hud);
+        setContentView(root);
+        sound = new SoundBank(this);
 
-        try {
-            server = new SessionServer(Protocol.DEFAULT_TCP_PORT, Protocol.DEFAULT_UDP_PORT,
-                    code, tvName(), this);
-            server.start();
-        } catch (Exception e) {
-            server = null; // TV-only play still works with the D-pad
-        }
-
-        Intent i = getIntent();
-        if (i != null && i.getStringExtra("demo") != null) {
-            demoState = i.getStringExtra("demo");
-            hud.setDemo(demoState);
-            applyDemo(demoState);
-        }
+        final SessionServer s = new SessionServer(Protocol.DEFAULT_TCP_PORT, Protocol.DEFAULT_UDP_PORT, code, tvName(), console);
+        server = s;
+        console.attach(s);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                if (!s.open(120)) {
+                    Log.w("Boundary", "phones cannot connect; playing with the remote only");
+                }
+            }
+        }, "boundary-listen").start();
     }
 
     private String tvName() {
@@ -109,375 +80,166 @@ public class MainActivity extends Activity implements SessionServer.Listener {
             if (n != null && !n.trim().isEmpty()) {
                 return n.trim();
             }
-        } catch (Throwable ignored) {
+        } catch (RuntimeException ignored) {
+            // fall back to the model
         }
-        String m = Build.MODEL;
-        return m == null || m.isEmpty() ? "Fire TV" : m;
+        return Build.MODEL == null || Build.MODEL.isEmpty() ? "Fire TV" : Build.MODEL;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        running = true;
-        if (gl != null) {
-            gl.onResume();
-        }
-        startLoop();
+        hideBars();
+        view.onResume();
+        sound.resume();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        running = false;
-        if (gl != null) {
-            gl.onPause();
-        }
+        match.pause();
+        view.onPause();
+        sound.pause();
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        running = false;
-        if (server != null) {
-            server.stop();
+        server.stop();
+        sound.release();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean f) {
+        super.onWindowFocusChanged(f);
+        if (f) {
+            hideBars();
         }
+    }
+
+    private void hideBars() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
     // =====================================================================
-    // Game loop: fixed-ish tick, command drain, event pushes
+    // GameView.Host: the drawing thread runs the game
     // =====================================================================
-    private void startLoop() {
-        if (loop != null) {
-            return;
+    @Override
+    public void frame(double now) {
+        float dt = (float) Math.min(0.1, Math.max(0, (now - lastFrame) / 1000));
+        lastFrame = now;
+        for (Match.Ev e : console.frame(now)) {
+            scene.event(e);
+            sound.event(e);
+            loud = e.type == Match.EV_SIX || e.type == Match.EV_WIN ? 0.75f : e.type == Match.EV_FOUR ? 0.6f
+                    : e.type == Match.EV_BAT ? Math.max(loud, 0.4f) : loud;
         }
-        loop = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                long last = android.os.SystemClock.uptimeMillis();
-                while (running) {
-                    long now = android.os.SystemClock.uptimeMillis();
-                    long dt = Math.min(64, now - last);
-                    last = now;
-
-                    drainCommands();
-
-                    boolean frozen = demoState != null && demoFrozen(demoState);
-                    if (demoState == null || !frozen) {
-                        model.update(dt);
-                        pushEvents();
-                    }
-                    if (server != null) {
-                        server.markStateDirty();
-                    }
-                    hud.postInvalidate();
-
-                    // tick at ~60 Hz
-                    try {
-                        Thread.sleep(16);
-                    } catch (InterruptedException e) {
-                        return;
-                    }
-                }
-                loop = null;
-            }
-        }, "boundary-loop");
-        loop.start();
-    }
-
-    private void drainCommands() {
-        Cmd c;
-        while ((c = commands.poll()) != null) {
-            handle(c.msg, c.slot);
+        loud = Math.max(0f, loud - dt * 0.16f);
+        sound.crowd(match.isPaused() ? 0.10f : 0.26f + loud * 0.5f + (match.phase() == Match.Phase.DELIVERY ? 0.05f : 0f), dt);
+        if (now - lastHud > 32) {
+            lastHud = now;
+            hud.postInvalidate();
         }
     }
 
-    private void handle(String[] msg, int slot) {
-        if (msg == null || msg.length == 0) {
-            return;
-        }
-        String verb = msg[0];
-        // in 2P only the phone whose batsman is on strike operates the bat
-        boolean canBat = model.getPlayers() == 1 || slot == model.getStrikerSlot() - 1;
-        if (Protocol.isPing(verb)) {
-            return; // the session layer answers PING itself
-        }
-        if (Protocol.isTilt(verb) && msg.length >= 2) {
-            if (canBat) {
-                float line = clampLine(Float.parseFloat(msg[1]));
-                float height = msg.length >= 3 ? clampHeight(Float.parseFloat(msg[2])) : 0f;
-                model.setBatPose(line, height);
-            }
-            return;
-        }
-        if (Protocol.isSwing(verb)) {
-            if (inPlay()) {
-                if (canBat) {
-                    model.strike();
-                }
-            } else {
-                activateFocused();
-            }
-            return;
-        }
-        if (Protocol.isRun(verb)) {
-            if (canBat) {
-                model.requestRun();
-            }
-            return;
-        }
-        if (Protocol.isStart(verb)) {
-            if ((model.getPhase() == BoundaryModel.Phase.LOBBY
-                    || model.getPhase() == BoundaryModel.Phase.READY) && startAllowed()) {
-                model.startInnings();
-            }
-            return;
-        }
-        if (Protocol.isNext(verb)) {
-            if (model.getPhase() == BoundaryModel.Phase.RESULT) {
-                model.nextBall();
-            }
-            return;
-        }
-        if (Protocol.isPause(verb)) {
-            if (inPlay()) {
-                model.pause();
-            }
-            return;
-        }
-        if (Protocol.isResume(verb)) {
-            if (model.getPhase() == BoundaryModel.Phase.PAUSED) {
-                model.resume();
-            }
-            return;
-        }
-        if (Protocol.isAgain(verb)) {
-            model.reset();
-            model.startInnings();
-            return;
-        }
-        if (Protocol.isLobby(verb)) {
-            model.backToLobby();
-            return;
-        }
-        if (Protocol.isAssist(verb) && msg.length >= 2) {
-            model.setAssist(!"0".equals(msg[1]));
-            return;
-        }
-        if (Protocol.isHand(verb) && msg.length >= 2) {
-            model.setLeftHanded("L".equalsIgnoreCase(msg[1]));
-            return;
-        }
-        // CALIBRATING / CALIBRATED: no TV-side action needed beyond state push
+    @Override
+    public void sceneReady() {
+        hud.setLoading(false);
     }
 
-    private boolean inPlay() {
-        BoundaryModel.Phase p = model.getPhase();
-        return p == BoundaryModel.Phase.RUNUP || p == BoundaryModel.Phase.BOWLING
-                || p == BoundaryModel.Phase.FLYING;
+    @Override
+    public void sceneFailed(Throwable t) {
+        // no usable 3D: carry on with the top-down map so the game is still playable
+        hud.setFlatView(true);
+        hud.setLoading(false);
     }
 
-    /** In 2P the innings only opens once BOTH players are connected to the TV. */
-    private boolean startAllowed() {
-        if (model.getPlayers() == 2) {
-            return server != null && server.modeSatisfied();
-        }
-        return true; // 1P (or TV-only D-pad play)
+    @Override
+    public boolean idle() {
+        return match.phase() == Match.Phase.LOBBY;
     }
 
-    private static float clampLine(float d) {
-        return Math.max(-60f, Math.min(60f, d));
-    }
-
-    private static float clampHeight(float h) {
-        return Math.max(-1f, Math.min(1f, h));
-    }
-
-    /** Push EVENT lines to the phone on game transitions. */
-    private void pushEvents() {
-        BoundaryModel.Phase p = model.getPhase();
-        if (p != lastPhase) {
-            if (p == BoundaryModel.Phase.BOWLING) {
-                sendEvent("RELEASE\t" + model.getDelivery());
-            } else if (p == BoundaryModel.Phase.RESULT) {
-                if (model.lastWicket) {
-                    sendEvent("WICKET\t" + (model.lastBowled ? "BOWLED" : "CAUGHT"));
-                } else if (model.lastRuns > 0) {
-                    sendEvent("HIT\t" + model.lastRuns + "\t" + model.getTimingLabel());
-                } else {
-                    sendEvent("DOT");
-                }
-            }
-            lastPhase = p;
-        }
-    }
-
-    private void sendEvent(String line) {
-        if (server != null) {
-            server.sendEvent(line);
-        }
+    @Override
+    public void saveTier(int tier, boolean settled) {
+        prefs.edit().putInt("tier", tier).putBoolean("settled", settled).apply();
     }
 
     // =====================================================================
-    // SessionServer.Listener
+    // Console.Screen
     // =====================================================================
     @Override
-    public void onCommand(String[] msg) {
-        onCommand(msg, 0);
+    public boolean hasMenu() {
+        return hud.hasMenu();
     }
 
     @Override
-    public void onCommand(String[] msg, int slot) {
-        commands.offer(new Cmd(msg, slot));
+    public String focused() {
+        return hud.focused();
     }
 
     @Override
-    public void onBatConnected(String phoneName) {
-        onBatConnected(phoneName, 0);
+    public void move(int d) {
+        hud.move(d);
     }
 
     @Override
-    public void onBatLost() {
-        onBatLost(0);
+    public void lost(String who) {
+        hud.setLostPlayer(who);
     }
 
     @Override
-    public void onBatConnected(String phoneName, int slot) {
-        model.setPlayers(server != null && server.mode() == 2 ? 2 : 1);
-        hud.setPhone(server == null ? null : server.batName());
-        if (model.getPhase() == BoundaryModel.Phase.LOBBY
-                && (model.getPlayers() == 1 || (server != null && server.modeSatisfied()))) {
-            model.ready();
-        }
-        if (model.getPhase() == BoundaryModel.Phase.PAUSED) {
-            model.resume();
-        }
+    public void aim(boolean remotePlaying, float deg, boolean loft) {
+        hud.setRemoteAim(remotePlaying, deg, loft);
+    }
+
+    @Override
+    public void address(String ip) {
+        hud.setAddress(ip);
+    }
+
+    @Override
+    public void refresh() {
         hud.postInvalidate();
     }
 
     @Override
-    public void onBatLost(int slot) {
-        hud.setPhone(server == null ? null : server.batName());
-        if (inPlay()) {
-            model.pause(); // current delivery is not counted
-        }
-        if (model.getPhase() == BoundaryModel.Phase.READY && model.getPlayers() == 2
-                && !(server != null && server.modeSatisfied())) {
-            model.backToLobby(); // 2P: the game waits for both players
-        }
-        hud.postInvalidate();
+    public void click() {
+        sound.play("tick", 0.6f, 1f);
     }
 
     @Override
-    public String statePayload() {
-        Map<String, String> kv = model.stateMap();
-        kv.put("tvName", tvName());
-        return Protocol.stateMessage(kv);
+    public void save() {
+        prefs.edit().putInt("overs", match.overs()).putInt("level", match.difficulty()).putBoolean("auto", match.autoRun())
+                .putBoolean("assist", match.assist()).putBoolean("left0", match.leftHanded(0)).putBoolean("left1", match.leftHanded(1)).apply();
+    }
+
+    @Override
+    public String phoneName(int slot) {
+        return console.phoneName(slot);
     }
 
     // =====================================================================
-    // Fire TV remote (D-pad): the TV is fully usable without the phone
+    // Fire TV remote
     // =====================================================================
     @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (demoState != null) {
-            return super.onKeyDown(keyCode, event);
-        }
-        switch (keyCode) {
-            case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (inPlay()) {
-                    model.setBatPose(clampLine(model.getBatAngle() - 6f), model.getBatHeight());
-                    return true;
-                }
-                hud.focusPrev();
-                return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (inPlay()) {
-                    model.setBatPose(clampLine(model.getBatAngle() + 6f), model.getBatHeight());
-                    return true;
-                }
-                hud.focusNext();
-                return true;
-            case KeyEvent.KEYCODE_DPAD_UP:
-                if (inPlay()) {
-                    model.setBatPose(model.getBatAngle(), clampHeight(model.getBatHeight() + 0.15f));
-                    return true;
-                }
-                hud.focusPrev();
-                return true;
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (inPlay()) {
-                    model.setBatPose(model.getBatAngle(), clampHeight(model.getBatHeight() - 0.15f));
-                    return true;
-                }
-                hud.focusNext();
-                return true;
+    public boolean onKeyDown(int k, KeyEvent e) {
+        int key;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_UP: key = Console.UP; break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: key = Console.DOWN; break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: key = Console.LEFT; break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: key = Console.RIGHT; break;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
-                if (inPlay()) {
-                    model.strike();
-                } else {
-                    activateFocused();
-                }
-                return true;
+            case KeyEvent.KEYCODE_BUTTON_A: key = Console.OK; break;
+            case KeyEvent.KEYCODE_BACK: key = Console.BACK; break;
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_BUTTON_START:
-                if (inPlay()) {
-                    model.pause();
-                } else if (model.getPhase() == BoundaryModel.Phase.PAUSED) {
-                    model.resume();
-                }
-                return true;
-            case KeyEvent.KEYCODE_BACK:
-                BoundaryModel.Phase p = model.getPhase();
-                if (inPlay()) {
-                    model.pause();
-                    return true;
-                }
-                if (p == BoundaryModel.Phase.RESULT || p == BoundaryModel.Phase.GAME_OVER
-                        || p == BoundaryModel.Phase.PAUSED) {
-                    model.backToLobby();
-                    return true;
-                }
-                break;
-            default:
-                break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: key = Console.PLAY; break;
+            default: return super.onKeyDown(k, e);
         }
-        return super.onKeyDown(keyCode, event);
-    }
-
-    /** Activate the currently focused HUD pill (OK on the remote). */
-    private void activateFocused() {
-        int n = hud.pillCount();
-        if (n <= 0) {
-            return;
-        }
-        String action = hud.pillAction(hud.focusIndex());
-        if ("start".equals(action)) {
-            model.startInnings();
-        } else if ("next".equals(action)) {
-            model.nextBall();
-        } else if ("again".equals(action)) {
-            model.reset();
-            model.startInnings();
-        } else if ("lobby".equals(action)) {
-            model.backToLobby();
-        } else if ("resume".equals(action)) {
-            model.resume();
-        }
-        hud.resetFocus();
-    }
-
-    // =====================================================================
-    // Debug demo states (adb shell am start ... --es demo SIX)
-    // =====================================================================
-    private void applyDemo(String state) {
-        model.demo(state);
-    }
-
-    /** Demo states that must not tick (frozen visual-QA frames). */
-    private static boolean demoFrozen(String state) {
-        return state.equals("SIX") || state.equals("DOT") || state.equals("CAUGHT")
-                || state.equals("BOWLED") || state.equals("INNINGS") || state.equals("PAUSED")
-                || state.equals("LOBBY") || state.equals("FLIGHT");
+        return console.key(key, e.getRepeatCount() > 0) || super.onKeyDown(k, e);
     }
 }
