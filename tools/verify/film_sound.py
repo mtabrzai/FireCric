@@ -46,7 +46,7 @@ def main():
     mix = np.zeros(n, np.float32)
     crowd = clip("crowd")
     level = np.full(n, 0.30, np.float32)
-    people, birds, venue = np.ones(n, np.float32), np.zeros(n, np.float32), 3
+    people, birds, crickets, venue = np.ones(n, np.float32), np.zeros(n, np.float32), np.zeros(n, np.float32), 3
     for at, kind, v in ev:
         kind = int(kind)
         i = int(at * SR)
@@ -54,6 +54,7 @@ def main():
             venue, light = int(v) // 10, int(v) % 10
             people[i:] = (.22, .55, .85, 1)[venue]
             birds[i:] = (1, .6, 0, 0)[light] * (.42, .20, 0, 0)[venue]
+            crickets[i:] = (0, 0, .5, .8)[light] * (.42, .20, 0, 0)[venue]
             continue
         if kind == 23:
             add(mix, "star", at, .85, (1, 1.26, 1.5)[int(v)])
@@ -67,7 +68,9 @@ def main():
             k = np.arange(n - i) / SR
             level[i:] = np.maximum(level[i:], 0.30 + up * np.minimum(k / 0.5, 1) * np.exp(-np.maximum(k - 1.5, 0) / 2.5))
     soft = np.ones(SR // 4) / (SR // 4)                                    # no clicks where the film cuts
-    mix += np.resize(crowd, n) * level * np.convolve(people, soft, "same") + np.resize(clip("birds"), n) * np.convolve(birds, soft, "same")
+    mix += np.resize(crowd, n) * level * np.convolve(people, soft, "same")
+    for name, loud in (("birds", birds), ("crickets", crickets)):
+        mix += np.resize(clip(name), n) * np.convolve(loud, soft, "same")
     mix = np.tanh(mix * 0.9)
     mix[-SR // 2:] *= np.linspace(1, 0, SR // 2)
     p = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-i", picture, "-f", "f32le", "-ac", "1", "-ar", str(SR), "-i", "-", "-shortest",

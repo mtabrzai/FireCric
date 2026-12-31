@@ -1,6 +1,8 @@
 package com.example.boundary;
 
+import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
+import com.example.boundary.game.Place;
 import com.example.boundary.game.Swing;
 import com.example.boundary.scene.RemoteBat;
 
@@ -240,6 +242,12 @@ public final class Console implements SessionServer.Listener {
         } else if (f.equals("stage")) {
             int top = match.ladder().highest(), n = match.ladder().chosen() + d;
             match.chooseLevel(n < 1 ? top : n > top ? 1 : n);
+        } else if (f.equals("ground")) {
+            match.setGround((match.quickGround() - 1 + d + Level.COUNT) % Level.COUNT + 1);
+        } else if (f.equals("light")) {
+            match.setLight((match.quickLight() + d + Place.LIGHT.length) % Place.LIGHT.length);
+        } else if (f.equals("pitch")) {
+            match.setPitch((match.quickPitch() + d + Place.PITCH.length) % Place.PITCH.length);
         } else if (f.equals("overs")) {
             int i = match.quickOvers() == 2 ? 0 : match.quickOvers() == 5 ? 1 : 2;
             match.setOvers(Match.OVER_CHOICES[(i + d + 3) % 3]);

@@ -204,6 +204,32 @@ public class AppTest {
             }
         });
         Check.that("R6", "a quick match can be set up by touch", quick, m.overs() + " overs, " + Match.BOWLING[m.difficulty()]);
+        // through the arrows of the picture on the phone: from the 10th stadium to the 9th and 8th
+        boolean arrows = true;
+        for (final int g : new int[]{9, 8}) {
+            arrows &= touch("set:ground:" + g) && until(3, new Tv.Until() {
+                @Override
+                public boolean yes() {
+                    return m.quickGround() == g && brain.get("set_ground").equals(String.valueOf(g));
+                }
+            });
+        }
+        arrows &= touch("set:light:3") && touch("set:pitch:2");
+        boolean there = until(25, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                try {
+                    Object l = field(scene, "look");
+                    return !scene.arriving() && field(l, "number").equals(8) && field(l, "light").equals(3) && field(l, "pitch").equals(2) && brain.get("place").equals("8_3");
+                } catch (Exception x) {
+                    throw new RuntimeException(x);
+                }
+            }
+        });
+        Person.nap(700);
+        picture("1_quick");
+        Check.that("R12", "stadium, time and pitch are touched on the phone and appear on the TV", arrows && there, m.place().home.ground + ", " + com.example.boundary.game.Place.LIGHT[m.place().light] + ", "
+                + com.example.boundary.game.Place.PITCH[m.place().pitch]);
         touch("set:mode:levels");
         touch("set:run:manual");
         until(3, new Tv.Until() {
@@ -394,6 +420,7 @@ public class AppTest {
         later.harnessStart();
         Match n = (Match) field(later, "match");
         Check.that("R11", "progress is still there after the TV app is closed and opened again", n.levels() && n.ladder().isOpen(2) && !n.ladder().isOpen(3) && n.ladder().save().equals(prefs.getString("ladder", "")), n.ladder().save());
+        Check.that("R12", "so are the stadium, time and pitch of quick matches", n.quickGround() == 8 && n.quickLight() == 3 && n.quickPitch() == 2 && n.quickOvers() == 10, "");
         ((GLSurfaceView) ((FrameLayout) later.harnessContent).harnessKids.get(0)).harnessStop();
         later.harnessStop();
         Check.done("apps seed " + seed);

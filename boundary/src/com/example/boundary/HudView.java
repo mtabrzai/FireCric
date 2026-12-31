@@ -19,8 +19,10 @@ import com.example.boundary.game.Goal;
 import com.example.boundary.game.Ladder;
 import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
+import com.example.boundary.game.Place;
 import com.example.boundary.game.Shot;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -45,7 +47,7 @@ public class HudView extends View {
     private String code = "··· ···", tvName = "", address = "";
     private String lostPlayer = "";
     private boolean loading = true, flatView;
-    private volatile boolean curtain;
+    private volatile boolean curtain, coming;
     private float drawn;                 // how far the curtain is across
     private long curtainAt;
     private boolean remotePlay;
@@ -94,6 +96,11 @@ public class HudView extends View {
         postInvalidate();
     }
 
+    /** The menu shows that the ground just chosen is still on its way. */
+    public void setComing(boolean on) {
+        coming = on;
+    }
+
     /** Drawn across the picture while the next ground is still on its way. */
     public void setCurtain(boolean on) {
         curtain = on;
@@ -120,7 +127,7 @@ public class HudView extends View {
     // Menus (D-pad)
     // =====================================================================
     private static final String[] LEVEL_MENU = {"start", "mode", "stage", "run", "assist", "hand0", "hand1"},
-            QUICK_MENU = {"start", "mode", "overs", "level", "run", "assist", "hand0", "hand1"};
+            QUICK_MENU = {"start", "mode", "overs", "level", "run", "assist", "hand0", "hand1", "ground", "light", "pitch"};
 
     private String[] items() {
         if (m.isPaused()) {
@@ -129,8 +136,11 @@ public class HudView extends View {
         }
         switch (m.phase()) {
             case LOBBY:
-                String[] all = m.levels() ? LEVEL_MENU : QUICK_MENU;
-                return m.players() == 2 ? all : Arrays.copyOf(all, all.length - 1);
+                List<String> l = new ArrayList<String>(Arrays.asList(m.levels() ? LEVEL_MENU : QUICK_MENU));
+                if (m.players() == 1) {
+                    l.remove("hand1");
+                }
+                return l.toArray(new String[0]);
             case FINISHED:
                 return m.resultTime() < 0f ? new String[0] : m.canGoOn() ? new String[]{"next", "again", "lobby"} : new String[]{"again", "lobby"};
             default:
@@ -448,7 +458,7 @@ public class HudView extends View {
         r.set(cx - ir, cy - ir - iz, cx + ir, cy + ir + iz);
         c.drawRoundRect(r, ir, ir, p);
         p.setStyle(Paint.Style.FILL);
-        box(c, cx - 2.6f * k, cy - 11.5f * k, 5.2f * k, 23f * k, 2, 0xFFD9BE86);
+        box(c, cx - 2.6f * k, cy - 11.5f * k, 5.2f * k, 23f * k, 2, TURF[m.place().pitch]);
 
         Match.Phase ph = m.phase();
         BallPath hp = m.hitPath();
@@ -664,7 +674,8 @@ public class HudView extends View {
         c.drawRect(0, top, 1920, 1080, p);
         p.setShader(null);
         if (v == null) {
-            text(c, "THE TARGET", 96, 742, bold, 34, alpha(LIME, in));
+            Place at = m.place();
+            text(c, at.home.ground + "  ·  " + Place.LIGHT[at.light] + "  ·  " + Level.PITCH[at.pitch], 96, 742, bold, 34, alpha(LIME, in));
         } else {
             text(c, "LEVEL " + v.number + "  ·  AGAINST THE " + v.rival, 96, 606, bold, 34, alpha(LIME, in));
             text(c, v.ground, 91, 704, bold, 100, alpha(WILLOW, in));
@@ -683,6 +694,9 @@ public class HudView extends View {
         text(c, "to win from " + m.overs() * 6 + " balls", x, y, bold, 54, alpha(WILLOW, in));
         text(c, m.maxWickets() + " wickets in hand  ·  " + (v == null ? title(Match.BOWLING[m.difficulty()]) : title(Level.PITCH[v.pitch])) + "  ·  "
                 + (m.autoRun() ? "Auto run" : "Manual run") + (m.players() == 2 ? "  ·  Two players" : ""), x, y + 62, med, 32, alpha(MUTED, in));
+        if (v == null) {
+            text(c, Place.PLAYS[m.place().pitch], x, y + 116, semi, 32, alpha(AMBER, in));
+        }
     }
 
     private void overBreak(Canvas c) {
@@ -775,23 +789,16 @@ public class HudView extends View {
         String[] it = items();
         String f = focused();
         float y = 490;
-        for (int i = 1; i < it.length; i++) {
-            boolean on = it[i].equals(f);
-            box(c, x, y, 800, 54, 17, on ? 0xFF1C4A43 : 0xB00C2723);
-            if (on) {
-                outline(c, x, y, 800, 54, 17, 4, WILLOW);
-            }
-            text(c, label(it[i]), x + 32, y + 37, med, 28, on ? WILLOW : MUTED);
-            String v = value(it[i]);
-            float vw = width(v, bold, 28);
-            right(c, v, x + 736, y + 37, bold, 28, on ? LIME : WILLOW);
-            if (on) {
-                chevron(c, x + 716 - vw, y + 27, -1);
-                chevron(c, x + 762, y + 27, 1);
-            }
+        for (int i = 1; i < it.length && !it[i].equals("ground"); i++) {
+            row(c, it[i], x, y, 800, it[i].equals(f));
             y += 61;
         }
         Level v = m.level();
+        if (v == null) {
+            conditions(c, 1216, 690, 632, f);
+        } else {
+            text(c, "To choose the stadium, time and pitch, set Play to Quick match.", x + 32, y + 32, med, 25, MUTED);
+        }
         button(c, v == null ? "START THE CHASE" : "PLAY LEVEL " + v.number, x, 940, 520, true, "start".equals(f));
         float say = 48;
         if (v != null) {
@@ -810,8 +817,98 @@ public class HudView extends View {
         }
     }
 
+    /** One setting: its name, its value, and arrows while the remote is on it. */
+    private void row(Canvas c, String item, float x, float y, float w, boolean on) {
+        box(c, x, y, w, 54, 17, on ? 0xFF1C4A43 : 0xB00C2723);
+        if (on) {
+            outline(c, x, y, w, 54, 17, 4, WILLOW);
+        }
+        text(c, label(item), x + 32, y + 37, med, 28, on ? WILLOW : MUTED);
+        String v = value(item);
+        float vw = width(v, bold, 28);
+        right(c, v, x + w - 64, y + 37, bold, 28, on ? LIME : WILLOW);
+        if (on) {
+            chevron(c, x + w - 84 - vw, y + 27, -1);
+            chevron(c, x + w - 38, y + 27, 1);
+        }
+    }
+
+    /** Where and when a quick match is played: the ground behind the menu follows it at once. */
+    private void conditions(Canvas c, float x, float y, float w, String f) {
+        box(c, x, y, w, 342, 28, PANEL_SOLID);
+        text(c, "WHERE AND WHEN", x + 34, y + 48, bold, 28, LIME);
+        coming(c, x + w - 84, y + 39);
+        String[] it = {"ground", "light", "pitch"};
+        for (int i = 0; i < 3; i++) {
+            float ry = y + 70 + i * 61;
+            row(c, it[i], x + 18, ry, w - 36, it[i].equals(f));
+            if (i > 0) {
+                float ix = x + 18 + 32 + width(label(it[i]), med, 28) + 34;
+                if (i == 1) {
+                    hour(c, ix, ry + 27, m.quickLight());
+                } else {
+                    box(c, ix - 17, ry + 18, 34, 18, 6, TURF[m.quickPitch()]);
+                }
+            }
+        }
+        text(c, Place.PLAYS[m.quickPitch()], x + 36, y + 288, med, 27, AMBER);
+        text(c, "Against the " + name(Level.get(m.quickGround()).rival), x + 36, y + 322, med, 26, MUTED);
+    }
+
+    /** Three dots that light up in turn while the new ground is being fetched. */
+    private void coming(Canvas c, float x, float y) {
+        if (coming && !flatView) {
+            int n = (int) (android.os.SystemClock.uptimeMillis() / 240 % 3);
+            for (int i = 0; i < 3; i++) {
+                dot(c, x + i * 21, y, 6.5f, i == n ? LIME : 0x50F6F8EE);
+            }
+        }
+    }
+
+    /** The four pitches in one colour each: straw, grass, dust and clay. */
+    private static final int[] TURF = {0xFFC7B07E, 0xFF9CBC62, 0xFFC48C5C, 0xFFE2D6B0};
+
+    /** A small sign for the time of day: sun, low sun, floodlight, moon. */
+    private void hour(Canvas c, float x, float y, int light) {
+        if (light == Level.DAY || light == Level.EVENING) {
+            int col = light == Level.DAY ? 0xFFFFD75E : 0xFFFF9A4A;
+            float cy = light == Level.DAY ? y : y + 6;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(3);
+            p.setColor(col);
+            for (int i = 0; i < 8; i++) {
+                double t = Math.PI * i / 4;
+                if (light == Level.DAY || Math.cos(t) > -0.1) {
+                    c.drawLine(x + (float) Math.sin(t) * 12, cy - (float) Math.cos(t) * 12, x + (float) Math.sin(t) * 17, cy - (float) Math.cos(t) * 17, p);
+                }
+            }
+            p.setStyle(Paint.Style.FILL);
+            if (light == Level.DAY) {
+                dot(c, x, y, 8, col);
+            } else {
+                r.set(x - 9, cy - 9, x + 9, cy + 9);
+                p.setColor(col);
+                c.drawArc(r, 180, 180, true, p);
+                box(c, x - 18, cy + 2, 36, 3, 1, col);
+            }
+        } else if (light == Level.DUSK) {
+            for (int i = 0; i < 6; i++) {
+                dot(c, x - 11 + i % 3 * 11, y - 9 + i / 3 * 9, 4, 0xFFFFF3C4);
+            }
+            box(c, x - 1.5f, y + 5, 3, 13, 1, 0xFFAEBFB7);
+        } else {
+            path.reset();
+            path.addCircle(x, y, 13, Path.Direction.CW);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFFE8ECF4);
+            c.drawPath(path, p);
+            dot(c, x + 7, y - 4, 11, 0xFF0C2723);
+        }
+    }
+
     private String label(String item) {
-        return item.equals("mode") ? "Play" : item.equals("stage") ? "Level" : item.equals("overs") ? "Overs" : item.equals("level") ? "Bowling"
+        return item.equals("ground") ? "Stadium" : item.equals("light") ? "Time" : item.equals("pitch") ? "Pitch"
+                : item.equals("mode") ? "Play" : item.equals("stage") ? "Level" : item.equals("overs") ? "Overs" : item.equals("level") ? "Bowling"
                 : item.equals("run") ? "Running" : item.equals("assist") ? "Timing help"
                 : item.equals("hand1") ? "Player 2 bats" : m.players() == 2 ? "Player 1 bats" : "You bat";
     }
@@ -819,6 +916,12 @@ public class HudView extends View {
     private String value(String item) {
         if (item.equals("mode")) {
             return m.levels() ? "Levels" : "Quick match";
+        } else if (item.equals("ground")) {
+            return name(Level.get(m.quickGround()).ground);
+        } else if (item.equals("light")) {
+            return title(Place.LIGHT[m.quickLight()]);
+        } else if (item.equals("pitch")) {
+            return title(Place.PITCH[m.quickPitch()]);
         } else if (item.equals("stage")) {
             return m.level() == null ? "" : m.level().number + "  " + name(m.level().ground);
         } else if (item.equals("overs")) {
@@ -880,6 +983,7 @@ public class HudView extends View {
     private void card(Canvas c, Level v, float x, float y, float w) {
         box(c, x, y, w, 362, 28, PANEL_SOLID);
         text(c, "LEVEL " + v.number, x + 34, y + 52, bold, 28, LIME);
+        coming(c, x + 54 + width("LEVEL " + v.number, bold, 28), y + 43);
         right(c, Level.PITCH[v.pitch], x + w - 34, y + 52, semi, 24, v.pitch == Level.TRUE ? MUTED : AMBER);
         text(c, v.ground, x + 32, y + 116, bold, fit(v.ground, bold, 58, w - 64), WILLOW);
         String vs = "Against the " + name(v.rival) + ", " + v.wickets + " wickets in hand";

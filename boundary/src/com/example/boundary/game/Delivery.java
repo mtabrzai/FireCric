@@ -22,6 +22,7 @@ public final class Delivery {
     public float pitchX, pitchZ;    // where it lands
     public float batX, batY;        // where it passes the bat
     public float stumpX, stumpY;    // where it passes the stumps
+    public float moved;             // how far it darts sideways off the pitch before it reaches the bat, + to the right
     public float tBat;              // path time at BAT_Z
     public float tStumps;
     public BallPath path;
@@ -202,6 +203,8 @@ public final class Delivery {
                     float max = vz * d.grip;
                     float straight = (px - rx) / toAim * vz;
                     vx = Math.max(straight - max, Math.min(straight + max, vx));
+                    float turned = swing == 0f ? (vx - straight) * t : dev;
+                    d.moved = turned * Math.max(0f, BAT_Z - z) / Math.max(0.5f, Field.STUMPS_Z - z);
                 } else {
                     vy = -vy * 0.45f;
                     vz *= 0.8f;

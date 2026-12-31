@@ -115,13 +115,13 @@ public class Phones {
         state(two, "screen=LOBBY|" + set.replace("players=1", "players=2"));
         shot(two, "09_menu_two");
         // what the TV adds when playing up through the levels
-        String lev = "|set_mode=levels|stage=4|ladder=232000000000|ground=STATION ROAD|rival=ENGINEMEN|chase=22 from 18 balls"
+        String lev = "|set_mode=levels|stage=4|ladder=232000000000|ground=STATION ROAD|rival=ENGINEMEN|chase=22 from 18 balls|place=4_0"
                 + "|goal1=Lose no more than 1 wicket|goal2=Hit 3 fours|tip=New: short balls. They rise to your chest. Swing across the line.";
         state(b, "screen=LOBBY|" + set + lev);
         shot(b, "08_levels");
         state(two, "screen=LOBBY|" + set.replace("players=1", "players=2").replace("hand=R", "hand=L") + lev.replace("stage=4", "stage=2").replace("232000000000", "232311221312"));
         shot(two, "09_levels_two");
-        state(b, "screen=LOBBY|" + set + "|set_mode=quick");
+        state(b, "screen=LOBBY|" + set + "|set_mode=quick|set_ground=5|set_light=3|set_pitch=2|stadium=HARBOUR GROUND|side=DOCKERS|plays=Lots of spin, and it turns much more.");
         shot(b, "08_quick");
         state(b, "screen=INTRO|" + set.replace("target=47", "target=22") + lev + "|detail=22 to win from 18 balls, 3 wickets in hand");
         shot(b, "10_level");

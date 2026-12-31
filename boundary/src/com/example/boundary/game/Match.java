@@ -44,6 +44,7 @@ public final class Match {
     private boolean levels;
     private int quickOvers = 5;
     private int difficulty = 1;
+    private int quickGround = 10, quickLight = Level.DUSK, quickPitch = Level.TRUE;
     private final Ladder ladder = new Ladder();
     private boolean autoRun = true;
     private boolean assist = true;
@@ -54,6 +55,7 @@ public final class Match {
 
     // ------------------------------------------------------------- the chase
     private Level level;            // null in a quick match
+    private Place place;
     private int overs = 5;
     private float skill = 1f;
     private final boolean[] stars = new boolean[3];
@@ -168,6 +170,30 @@ public final class Match {
         }
     }
 
+    /** Ground of a quick match, 1 to 12. All of them are open here, whatever levels have been won. */
+    public synchronized void setGround(int n) {
+        if (phase == Phase.LOBBY || phase == Phase.FINISHED) {
+            quickGround = Math.max(1, Math.min(Level.COUNT, n));
+            preview();
+        }
+    }
+
+    /** Time of day of a quick match: Level.DAY, EVENING, DUSK or NIGHT. */
+    public synchronized void setLight(int l) {
+        if (phase == Phase.LOBBY || phase == Phase.FINISHED) {
+            quickLight = Math.max(0, Math.min(Place.LIGHT.length - 1, l));
+            preview();
+        }
+    }
+
+    /** Pitch of a quick match: Level.TRUE, GREEN, DRY or HARD. */
+    public synchronized void setPitch(int p) {
+        if (phase == Phase.LOBBY || phase == Phase.FINISHED) {
+            quickPitch = Math.max(0, Math.min(Place.PITCH.length - 1, p));
+            preview();
+        }
+    }
+
     /** True to play up through the levels, false for a quick match. */
     public synchronized void setLevels(boolean on) {
         if (phase == Phase.LOBBY || phase == Phase.FINISHED) {
@@ -200,7 +226,7 @@ public final class Match {
     }
 
     private int venue() {
-        return level == null ? Level.ARENA : level.venue;
+        return place.home.venue;
     }
 
     /** Sets up the conditions for the chosen match. */
@@ -208,6 +234,7 @@ public final class Match {
         level = levels ? Level.get(ladder.chosen()) : null;
         overs = level == null ? quickOvers : level.overs;
         skill = level == null ? difficulty : level.skill;
+        place = level == null ? new Place(Level.get(quickGround), quickLight, quickPitch) : new Place(level, level.light, level.pitch);
     }
 
     public synchronized void setAutoRun(boolean on) {
@@ -297,7 +324,7 @@ public final class Match {
         } else {
             maxWickets = overs == 2 ? 3 : overs == 5 ? 5 : 10;
             float rpo = Shot.by(skill, 6.8f, 8.8f, 10.4f) + (overs == 2 ? 1.4f : overs == 10 ? -0.9f : 0f);
-            target = Math.round(overs * rpo * (0.93f + 0.14f * rng.nextFloat())) + 1;
+            target = Math.round(overs * rpo * PAR[place.pitch] * (0.93f + 0.14f * rng.nextFloat())) + 1;
         }
         prepareBall();
         go(Phase.INTRO);
@@ -407,12 +434,20 @@ public final class Match {
         if (level != null) {
             return level.style(o);
         }
-        int[] s = overs == 2 ? new int[]{Delivery.PACE, Delivery.DEATH}
-                : overs == 5 ? new int[]{Delivery.PACE, Delivery.SPIN, Delivery.SWING, Delivery.BOUNCE, Delivery.DEATH}
-                : new int[]{Delivery.PACE, Delivery.SWING, Delivery.PACE, Delivery.SPIN, Delivery.SPIN, Delivery.BOUNCE, Delivery.SPIN,
-                        Delivery.SWING, Delivery.BOUNCE, Delivery.DEATH};
-        return s[Math.max(0, Math.min(s.length - 1, o))];
+        String s = ATTACK[place.pitch][overs == 2 ? 0 : overs == 5 ? 1 : 2];
+        return "PTSBD".indexOf(s.charAt(Math.max(0, Math.min(s.length() - 1, o))));
     }
+
+    /** A good score depends on the pitch: fewer where the ball turns, a few more where it comes on to the bat. */
+    private static final float[] PAR = {1f, 0.975f, 0.94f, 1.01f};
+
+    /** Who bowls in a quick match of 2, 5 or 10 overs: any captain bowls to the pitch. P pace, T spin, S swing, B bounce, D death. */
+    private static final String[][] ATTACK = {
+            {"PD", "PTSBD", "PSPTTBTSBD"},             // true
+            {"SP", "PSBSD", "PSPSBPSTSD"},             // green: it seams and swings
+            {"PT", "PTSTD", "PSTTPTTBTD"},             // dry: it turns
+            {"BD", "PBTBD", "PBPSTBPTBD"},             // hard: it flies
+    };
 
     private void prepareBall() {
         int style = styleForOver(balls / 6);
@@ -426,7 +461,7 @@ public final class Match {
             default: plan = balls < 6 && skill >= 0.5f ? Field.ATTACK : Field.BALANCED; break;
         }
         int hand = striker.left ? -1 : 1;
-        delivery = Delivery.bowl(style, hand, skill, level == null ? 1f : level.pace, level == null ? Level.TRUE : level.pitch, rng);
+        delivery = Delivery.bowl(style, hand, skill, level == null ? 1f : level.pace, place.pitch, rng);
         for (int i = 2; i < 11; i++) {
             Field.Pos p = plan.at[i - 2];
             Fielder f = team[i];
@@ -875,7 +910,8 @@ public final class Match {
             stumpsHit = 0f;
             stumpsEnd = 1;
             emit(EV_STUMPS, 0, -1);
-            wicket(striker, "BOWLED", shot != null && shot.left ? "Never offered a shot. Timber!" : "Through the gate. Timber!", 1);
+            wicket(striker, "BOWLED", shot != null && shot.left ? "Never offered a shot. Timber!"
+                    : fooled() ? (delivery.spin ? "It turned through the gate. Timber!" : "It darted back through the gate. Timber!") : "Through the gate. Timber!", 1);
             team[1].play("appeal", 0f, 1.7f, 1f);
             team[0].play("celebrate", 0f, 2.4f, 1f);
             return;
@@ -899,6 +935,7 @@ public final class Match {
                 detail = !swung ? "Through to the keeper. No run."
                         : shot.timingMs < -20f ? "You swung " + Math.round(-shot.timingMs) + " ms early."
                         : shot.timingMs > 20f ? "You swung " + Math.round(shot.timingMs) + " ms late."
+                        : fooled() ? (delivery.spin ? "It turned past the bat. Play with the spin." : "It darted past the bat off the pitch.")
                         : "Good timing, wrong shot for a " + ballName() + " ball.";
                 if (close) {
                     emit(EV_NEAR_MISS, 0, -1);
@@ -1617,6 +1654,11 @@ public final class Match {
         }
     }
 
+    /** True when it was the movement off the pitch that spoiled the stroke. */
+    private boolean fooled() {
+        return shot != null && shot.fooled > 0.5f;
+    }
+
     private void finishRuns() {
         scoreRan();
         int n = ranThisBall;
@@ -1629,7 +1671,8 @@ public final class Match {
         String[] w = {"NO RUN", "ONE RUN", "TWO RUNS", "THREE RUNS", "FOUR RUNS", "FIVE RUNS"};
         headline = w[Math.min(5, n)];
         String who = chaser != null ? chaser.pos.toLowerCase(java.util.Locale.US) : "";
-        detail = title(shot.name) + (n == 0 && !who.isEmpty() && !shot.block ? ", straight to " + who + "." : ".");
+        detail = title(shot.name) + (n < 2 && fooled() && !shot.edge ? delivery.spin ? ", hit against the spin." : ", off a ball that darted about."
+                : n == 0 && !who.isEmpty() && !shot.block ? ", straight to " + who + "." : ".");
         deadFor = n == 0 ? 1.7f : 1.9f;
         go(Phase.DEAD);
     }
@@ -1693,7 +1736,8 @@ public final class Match {
         addWagon(0);
         runningNow = false;
         String why = shot.timingMs < -45f ? "A little early on the " + title(shot.name).toLowerCase(java.util.Locale.US) + "."
-                : shot.timingMs > 45f ? "A little late on it." : shot.edge ? "Found the edge." : "Picked out the fielder.";
+                : shot.timingMs > 45f ? "A little late on it." : fooled() ? (delivery.spin ? "Hit against the spin." : "It darted off the pitch.")
+                : shot.edge ? "Found the edge." : "Picked out the fielder.";
         wicket(striker, "CAUGHT", "Caught " + at + ". " + why, 1);
         for (Fielder o : team) {
             if (o != f && !(o.clip != null && o.clip.startsWith("dive"))) {
@@ -1846,6 +1890,24 @@ public final class Match {
         return quickOvers;
     }
 
+    /** Where and when this match is played, or the one chosen in the menu. */
+    public synchronized Place place() {
+        return place;
+    }
+
+    /** The conditions chosen for quick matches. */
+    public synchronized int quickGround() {
+        return quickGround;
+    }
+
+    public synchronized int quickLight() {
+        return quickLight;
+    }
+
+    public synchronized int quickPitch() {
+        return quickPitch;
+    }
+
     /** The bowling chosen for quick matches. */
     public synchronized int difficulty() {
         return difficulty;
@@ -1991,7 +2053,7 @@ public final class Match {
     }
 
     public synchronized String bowlerName(int over) {
-        return BOWLERS[(level == null ? 0 : (level.number - 1) % 5 * 5) + styleForOver(over)];
+        return BOWLERS[(place.home.number - 1) % 5 * 5 + styleForOver(over)];
     }
 
     /** The kind of bowling in an over: PACE, SPIN ... */

@@ -4,9 +4,10 @@
 #   tools/verify/run.sh [rounds] [first_seed]      everything; about 10 minutes a round
 #   tools/verify/run.sh quick                      one short round without pictures or full matches
 #   tools/verify/run.sh phones                     draw every phone screen, to look at
-#   tools/verify/run.sh stills                     remake the phone's backdrops, the icons and the TV banner
+#   tools/verify/run.sh stills                     remake the phone's pictures, the icons and the TV banner
 #   tools/verify/run.sh film [seed balls skip]     a preview film of a match (needs ffmpeg; slow)
 #   tools/verify/run.sh levels                     a preview film of all the levels (the same)
+#   tools/verify/run.sh places                     a preview film of stadiums, times of day and pitches (the same)
 #
 # Runs the apps' real code on a desktop Java: only Android itself is replaced (stubs/), with
 # software OpenGL ES 2 underneath (native/). Pictures land in build/verify/ for a person to look at.
@@ -22,7 +23,7 @@ V=tools/verify OUT=build/verify
 ROUNDS=${1:-3} SEED=${2:-1} QUICK= MAKE=
 case "$ROUNDS" in
     quick) QUICK=1 ROUNDS=1 ;;
-    phones | stills | film | levels) MAKE=$ROUNDS; shift ;;
+    phones | stills | film | levels | places) MAKE=$ROUNDS; shift ;;
     *[!0-9]* | 0) echo "usage: see the top of this script"; exit 2 ;;
 esac
 rm -rf "$OUT" && mkdir -p "$OUT/stubs" "$OUT/app" "$OUT/log"
@@ -51,13 +52,15 @@ elif [ "$MAKE" = stills ]; then
     still stance 720 1560 3 1  2.15 1.02  6.35  -0.32 0.62   8.9  62
     still bat    720 1560 3 1  1.25 1.30 12.90  -0.42 1.05   7.6  66
     still banner 1280 720 3 1 -1.75 0.92  5.55   1.02 0.96   8.9  34
+    javac -cp "$OUT/stubs:$OUT/app" -d "$OUT/app" tools/art/Grounds.java 2>&1 | quiet
+    mkdir -p "$OUT/cards" && draw "${GL[@]}" Grounds "$OUT/cards" 800 340 && python3 tools/art/build_cards.py "$OUT/cards" || exit 1
     for n in home stance bat; do
         python3 -c "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2], quality=84, optimize=True)" "$OUT/$n.png" "boundary-remote/assets/img/$n.jpg"
     done
-    python3 tools/art/build_icons.py "$OUT/banner.png" && echo "Backdrops, icons and banner remade"
+    python3 tools/art/build_icons.py "$OUT/banner.png" && echo "Pictures, icons and banner remade"
     exit
 elif [ -n "$MAKE" ]; then
-    if [ "$MAKE" = film ]; then what=(shoot "${1:-298}" "${2:-0}" "$OUT/events.txt" "${3:-2}"); else what=(levels "$OUT/events.txt"); fi
+    if [ "$MAKE" = film ]; then what=(shoot "${1:-298}" "${2:-0}" "$OUT/events.txt" "${3:-2}"); else what=("$MAKE" "$OUT/events.txt"); fi
     draw -Dss=2 "${GL[@]}" Film "${what[@]}" |
         ffmpeg -y -hide_banner -loglevel error -f rawvideo -pix_fmt rgb24 -s 1620x720 -r 30 -i - -c:v libx264 -crf 14 -pix_fmt yuv420p "$OUT/picture.mp4"
     python3 $V/film_sound.py "$OUT/picture.mp4" "$OUT/events.txt" "$OUT/preview.mp4" && echo "See $OUT/preview.mp4"
@@ -95,6 +98,7 @@ for ((r = 0; r < ROUNDS; r++)); do
     run "bat$s" BatTest $s; show "bat$s"
     run "engine$s" EngineTest $s; show "engine$s"
     run "levels$s" LevelTest $s; show "levels$s"
+    run "places$s" PlaceTest $s; show "places$s"
     run "pages$s" PageTest $s; show "pages$s"
     run "link$s" LinkTest $s; show "link$s"
     [ -n "$QUICK" ] && continue

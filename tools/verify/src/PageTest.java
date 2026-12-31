@@ -8,6 +8,7 @@ import com.example.boundary.HudView;
 import com.example.boundary.PhoneLink;
 import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
+import com.example.boundary.game.Place;
 import com.example.boundaryremote.Brain;
 import com.example.boundaryremote.PhoneUiView;
 import com.example.boundaryremote.Protocol;
@@ -137,6 +138,21 @@ public class PageTest {
         return l;
     }
 
+    static HudView page(AssetManager am, Match m, final int players) {
+        HudView h = new HudView(new Context(am), m);
+        h.setPairing("482 615", "Family Room Fire TV Stick");
+        h.setAddress("192.168.100.200");
+        h.setPhones(new HudView.Phones() {
+            @Override
+            public String phoneName(int slot) {
+                return slot < players ? "Galaxy S24 Ultra 5G" : null;
+            }
+        });
+        h.setLoading(false);
+        h.harnessLayout(1920, 1080);
+        return h;
+    }
+
     static void look(final Match m, String page, PhoneUiView[][] phones, Brain[] brains, PhoneLink link, int players) throws Exception {
         read("TV " + page, words(new Runnable() {
             @Override
@@ -178,6 +194,31 @@ public class PageTest {
         }
         double t = 0;
         int lists = 0, right = 0;
+        // the menu and the target page for every choice of stadium, time and pitch
+        for (int i = 0; i < 48; i++) {
+            final int players = 1 + i / 4 % 2;
+            final Match m = new Match(new Random(seed + i));
+            m.setLevels(false);
+            m.setGround(1 + i / 4);
+            m.setLight(i % 4);
+            m.setPitch((i + i / 4) % 4);
+            m.setOvers(i % 3 == 0 ? 10 : i % 3 == 1 ? 5 : 2);
+            m.setDifficulty((int) (i + seed) % 3);
+            m.setRoster(true, players == 2);
+            hud = page(am, m, players);
+            for (int k = i % 5; k > 0; k--) {
+                hud.move(-1);                                // the remote is on one of the choices
+            }
+            PhoneLink link = new PhoneLink(m);
+            look(m, "choice menu", phones, brains, link, players);
+            m.start();
+            while (m.phaseTime() < 1.2f) {
+                t += 1000 / 60.0;
+                SystemClock.fixedNanos = (long) (t * 1e6);
+                m.update(t);
+            }
+            look(m, "choice intro", phones, brains, link, players);
+        }
         for (int lv = 0; lv <= Level.COUNT; lv++) {
             for (final int players : new int[]{1, 2}) {
                 final Match m = lv == 0 ? new Match(new Random(seed)) : LevelTest.at(lv, seed + lv * 10 + players);
@@ -188,17 +229,7 @@ public class PageTest {
                 m.setRoster(true, players == 2);
                 m.setAutoRun((lv + players) % 2 == 0);
                 m.setLeftHanded(0, lv % 3 == 2);
-                hud = new HudView(new Context(am), m);
-                hud.setPairing("482 615", "Family Room Fire TV Stick");
-                hud.setAddress("192.168.100.200");
-                hud.setPhones(new HudView.Phones() {
-                    @Override
-                    public String phoneName(int slot) {
-                        return slot < players ? "Galaxy S24 Ultra 5G" : null;
-                    }
-                });
-                hud.setLoading(false);
-                hud.harnessLayout(1920, 1080);
+                hud = page(am, m, players);
                 PhoneLink link = new PhoneLink(m);
                 // a poor player loses some levels, a good one wins others
                 boolean good = (lv + players) % 2 == 1;
@@ -256,6 +287,11 @@ public class PageTest {
                 && !SAID.get("phone level lost").contains("NEXT LEVEL"), "");
         Check.that("R6", "the result lists the innings over by over with the kind of bowling", right == lists && lists == 26, right + " of " + lists + " results");
         Check.that("R6", "the over number and the kind of bowling are on screen during play", says("TV level delivery", "OVER 1/2", "OVER 1/5", "PACE"), "");
+        Check.that("R12", "the TV menu offers every stadium, time and pitch, and says what the pitch does", says("TV choice menu", "Stadium", "Village Green", "Harbour Ground", "City Stadium", "Grand Final", "Day", "Evening", "Dusk", "Night",
+                "True", "Green", "Dry", "Hard", Place.PLAYS[0], Place.PLAYS[1], Place.PLAYS[2], Place.PLAYS[3], "Against the Unbeaten") && says("TV level menu", "set Play to Quick match"), "");
+        Check.that("R12", "so does the phone", says("phone choice menu", "VILLAGE GREEN", "GRAND FINAL", "Stadium 1 of 12", "Stadium 12 of 12", "Time of day", "Day", "Evening", "Dusk", "Night", "Pitch", "True", "Green", "Dry", "Hard",
+                Place.PLAYS[0], Place.PLAYS[1], Place.PLAYS[2], Place.PLAYS[3]), "");
+        Check.that("R12", "the target page names the place", says("TV choice intro", "CROWN ARENA", "NIGHT", "DRY PITCH", "GREEN PITCH", Place.PLAYS[2]), "");
         Check.done("pages seed " + seed);
     }
 }

@@ -65,8 +65,15 @@ public class Shots {
         return i;
     }
 
-    /** Plays the level given as -Dladder=321000000000:4 (stars so far, and the level), or a quick match. */
+    /** Plays the level given as -Dladder=321000000000:4 (stars so far, and the level), or a quick match at -Dplace=ground:light:pitch. */
     static void level(Match m) {
+        String at = System.getProperty("place");
+        if (at != null) {
+            String[] q = at.split(":");
+            m.setGround(Integer.parseInt(q[0]));
+            m.setLight(Integer.parseInt(q[1]));
+            m.setPitch(Integer.parseInt(q[2]));
+        }
         String s = System.getProperty("ladder");
         if (s != null) {
             m.loadLadder(s);

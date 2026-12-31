@@ -21,6 +21,8 @@ public final class Shot {
     public float quality;
     /** How well the stroke suited the ball, 0..1. */
     public float suited;
+    /** How much the ball did off the pitch to spoil the stroke, 0..1. */
+    public float fooled;
     public boolean hit, edge, block, left;
     /** 0 = straight back past the bowler, + to the right, 180 = straight behind. */
     public float dirDeg;
@@ -163,7 +165,11 @@ public final class Shot {
         } else {
             t = 0f;
         }
-        float q = clamp(t * (0.30f + 0.70f * suit) + (float) r.nextGaussian() * 0.04f, 0f, 1f);
+        // a ball that turns or darts is hard to middle, above all when the stroke goes against the movement
+        float move = d.moved * hand;
+        boolean with = fam == SCOOP || (a > 0f) == (move > 0f) || Math.abs(a) < 12f;
+        o.fooled = ss(d.spin ? 0.15f : 0.07f, d.spin ? 0.36f : 0.22f, Math.abs(move)) * (with ? 0.35f : 1f);
+        float q = clamp(t * (0.30f + 0.70f * suit) * (1f - 0.36f * o.fooled) + (float) r.nextGaussian() * 0.04f, 0f, 1f);
         o.quality = q;
         if (t <= 0f) {
             return o;                                  // beaten

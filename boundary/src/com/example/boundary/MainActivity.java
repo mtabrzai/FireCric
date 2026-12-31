@@ -11,8 +11,8 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
-import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
+import com.example.boundary.game.Place;
 import com.example.boundary.scene.RemoteBat;
 import com.example.boundary.scene.Scene;
 
@@ -45,6 +45,9 @@ public class MainActivity extends Activity implements GameView.Host, Console.Scr
         }
         match.loadLadder(prefs.getString("ladder", ""));
         match.setLevels(prefs.getBoolean("levels", true));
+        match.setGround(prefs.getInt("ground", match.quickGround()));
+        match.setLight(prefs.getInt("light", match.quickLight()));
+        match.setPitch(prefs.getInt("pitch", match.quickPitch()));
         match.setOvers(prefs.getInt("overs", 5));
         match.setDifficulty(prefs.getInt("level", 0));
         match.setAutoRun(prefs.getBoolean("auto", true));
@@ -141,9 +144,11 @@ public class MainActivity extends Activity implements GameView.Host, Console.Scr
                     : e.type == Match.EV_BAT ? Math.max(loud, 0.4f) : loud;
         }
         loud = Math.max(0f, loud - dt * 0.16f);
-        Level v = match.level();
-        sound.place(v == null ? Level.ARENA : v.venue, v == null ? Level.DUSK : v.light);
-        hud.setCurtain(match.phase() == Match.Phase.INTRO && scene.arriving());
+        Place at = match.place();
+        sound.place(at.home.venue, at.light);
+        boolean coming = scene.arriving();
+        hud.setComing(coming);
+        hud.setCurtain(match.phase() == Match.Phase.INTRO && coming);
         sound.crowd(match.isPaused() ? 0.10f : 0.26f + loud * 0.5f + (match.phase() == Match.Phase.DELIVERY ? 0.05f : 0f), dt);
         if (now - lastHud > 32) {
             lastHud = now;
@@ -219,6 +224,7 @@ public class MainActivity extends Activity implements GameView.Host, Console.Scr
     @Override
     public void save() {
         prefs.edit().putBoolean("levels", match.levels()).putString("ladder", match.ladder().save())
+                .putInt("ground", match.quickGround()).putInt("light", match.quickLight()).putInt("pitch", match.quickPitch())
                 .putInt("overs", match.quickOvers()).putInt("level", match.difficulty()).putBoolean("auto", match.autoRun())
                 .putBoolean("assist", match.assist()).putBoolean("left0", match.leftHanded(0)).putBoolean("left1", match.leftHanded(1)).apply();
     }

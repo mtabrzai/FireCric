@@ -40,7 +40,11 @@ public class MatchTest {
         LinkTest.phoneOnFor(60000 + r.nextDouble() * 86400000.0);
         port = 20000 + r.nextInt(12000);
         tv = new Tv(seed, port, port + 1, "482615");
-        System.out.println("MatchTest " + mode + " seed " + seed);
+        tv.m.setGround(1 + r.nextInt(12));
+        tv.m.setLight(r.nextInt(4));
+        tv.m.setPitch(r.nextInt(4));
+        com.example.boundary.game.Place at = tv.m.place();
+        System.out.println("MatchTest " + mode + " seed " + seed + ": " + at.home.ground + ", " + com.example.boundary.game.Place.LIGHT[at.light] + ", " + com.example.boundary.game.Level.PITCH[at.pitch]);
         if (mode.equals("one")) {
             one(seed);
         } else if (mode.equals("partners")) {

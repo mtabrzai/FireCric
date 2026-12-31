@@ -72,10 +72,10 @@ final class Stadium {
     final Batch seats = new Batch(), plain = new Batch(), crowd = new Batch(), boards = new Batch(), sky = new Batch(),
             ground = new Batch(), pitch = new Batch(), rope = new Batch(), screens = new Batch(), land = new Batch(),
             trees = new Batch(), props = new Batch();
-    /** Lamp positions for the glow sprites: x, y, z, size. */
+    /** Lamps for the glow sprites: x, y, z, size, and for a warm bulb its strength. */
     float[][] lamps = new float[0][];
-    /** A sample of seats, for camera flashes. */
-    final float[][] flashes = new float[420][3];
+    /** A sample of the spectators, for camera flashes. */
+    float[][] flashes = new float[420][3];
     private final Look look;
     private final Sprites art;
     private final Random rnd = new Random(12);
@@ -116,14 +116,13 @@ final class Stadium {
             case Level.CITY: city(); break;
             default: arena(); break;
         }
+        List<float[]> seen = new ArrayList<float[]>();
         for (float[] f : flashes) {
-            if (f[1] == 0f) {
-                float[] p = at(rnd.nextFloat() * 6.28f, 90f, 10f);
-                f[0] = p[0];
-                f[1] = p[1];
-                f[2] = p[2];
+            if (f[1] != 0f) {
+                seen.add(f);                                 // a small crowd fills only some of the places
             }
         }
+        flashes = seen.toArray(new float[0][]);
     }
 
     private Batch[] all() {
@@ -165,10 +164,10 @@ final class Stadium {
         }
         ring(plain, 114f, 30.5f, 115.5f, 36f, col(.10f, .12f, .15f, 0), col(.05f, .06f, .09f, 0), 0, 0);
         roof(null);
-        darkScreens();
+        sightScreens();
         bigScreens(new float[]{0.62f, -0.62f, 3.14f - 0.62f, 3.14f + 0.62f}, 92f, 17.5f, 10f);
         boardRing();
-        lamps = pylons(128f, 58f, 1f, true);
+        lamps = pylons(128f, 58f, 1f, look.floodlit);
     }
 
     /** One tier all round, taller stands along the sides, and the city beyond the open end. */
@@ -183,11 +182,11 @@ final class Stadium {
         arcs(plain, 108f, 26f, 109f, 33f, col(.10f, .12f, .15f, 0), col(.05f, .06f, .09f, 0), open);
         ends(open, 89f, 13.4f, 108f, 26f, 33f);
         roof(open);
-        darkScreens();
+        sightScreens();
         bigScreens(new float[]{0.66f, -0.66f}, 94f, 12.2f, 9f);
         boardRing();
         // the skyline, twice for depth, and this ground's own landmark
-        land(col(.20f, .24f, .26f, 0), col(.16f, .20f, .24f, 0), 0f);
+        land(look.light == Level.DAY ? col(.40f, .56f, .34f, 0) : col(.20f, .24f, .26f, 0), look.light == Level.DAY ? col(.42f, .50f, .46f, 0) : col(.16f, .20f, .24f, 0), 0f);
         for (int i = 0; i < 5; i++) {
             strip(props, "skyline", 262f, -4f, 1.0f, 300f, i * 2 * PI / 5, 2 * PI / 5, look.light == Level.NIGHT ? 1.15f : 1f);
         }
@@ -204,7 +203,7 @@ final class Stadium {
     private void town() {
         land(col(.50f, .82f, .36f, 0), col(.46f, .70f, .38f, 0), 5f);
         boardRing();
-        whiteScreens();
+        sightScreens();
         // two small covered stands, square of the wicket
         for (int e = -1; e <= 1; e += 2) {
             float mid = e * 1.32f, half = 0.52f;
@@ -257,6 +256,8 @@ final class Stadium {
     /** A pavilion, trees, a church or a mill, and people on the grass. */
     private void village() {
         int n = look.number;
+        float yard = n == 2 ? 0.40f : 0.33f;                 // where the pavilion stands
+        List<float[]> bulbs = new ArrayList<float[]>();
         land(col(.52f, .88f, .36f, 0), col(.50f, .76f, .36f, 0), 26f);
         int white = grey(1f);
         float[] f = art.get(look.sheet, "fence");
@@ -265,7 +266,7 @@ final class Stadium {
             props.quad(at(a0, Field.BOARDS, 0f), at(a1, Field.BOARDS, 0f), at(a1, Field.BOARDS + 0.03f, 1.05f), at(a0, Field.BOARDS + 0.03f, 1.05f),
                     white, white, white, white, f[0], f[3] - 0.0005f, f[2], f[1] + 0.0005f);
         }
-        whiteScreens();
+        sightScreens();
         float[][] clear = new float[][]{{0f, 0.10f}, {PI, 0.10f}, {n == 2 ? 0.40f : 0.33f, 0.17f}, {-0.50f, 0.10f}};
         banks(clear, n == 1 ? 74 : 58, 0);
         sprite(props, "pavilion", n == 2 ? 0.40f : 0.33f, 84f, 0f, 1f, 1f);
@@ -296,10 +297,21 @@ final class Stadium {
             sprite(props, i % 2 == 0 ? "cottage1" : "cottage0", 1.5f + i * 0.75f, 112f + 8 * rnd.nextFloat(), 0f, 1f, 1f);
         }
         for (int i = 0; i < 4; i++) {                        // bunting by the pavilion
-            float a = (n == 2 ? 0.40f : 0.33f) + (i - 1.5f) * 0.158f;
+            float a = yard + (i - 1.5f) * 0.158f;
             sprite(props, "bunting", a, 75.5f, 2.3f, 1f, 1f);
             post(a - 0.079f, 75.5f, 0f, 3.9f, 0.05f, grey(0.85f));
+            for (int k = 0; k < 8; k++) {
+                float q = (k + 0.5f) / 8f - 0.5f;
+                bulb(bulbs, a + q * 0.158f, 75.2f, 3.08f + 2.48f * q * q, 0.85f, 0.75f);
+            }
         }
+        for (int i = 0; i < 5; i++) {
+            bulb(bulbs, yard + (i - 2) * 0.062f, 82f, 3.0f, 3.4f, 0.50f);
+        }
+        if (n == 1) {
+            bulb(bulbs, -0.255f, 81f, 2.4f, 9f, 0.34f);          // the marquee glows from inside
+        }
+        bulb(bulbs, -0.50f, 78.5f, 6.4f, 5f, 0.45f);
         float[][] tall = n == 1 ? new float[][]{{0.09f, 98f, .86f}, {0.56f, 88f, 1f}, {-0.13f, 108f, .78f}, {-0.62f, 90f, 1.05f}, {0.215f, 104f, .74f}, {-0.335f, 100f, .82f}}
                 : n == 2 ? new float[][]{{0.11f, 112f, .80f}, {0.66f, 90f, 1f}, {-0.115f, 104f, .70f}, {-0.36f, 96f, .92f}, {-0.63f, 92f, 1f}}
                 : new float[][]{{0.18f, 104f, .84f}, {0.56f, 90f, 1.02f}, {0.13f, 112f, .7f}, {0.69f, 96f, .95f}};
@@ -316,6 +328,19 @@ final class Stadium {
         for (int i = 0; i < 10; i++) {
             float a = i * 2 * PI / 10;
             strip(trees, "treeline", 134f, 0.6f, 0.62f + 0.16f * (1f - (float) Math.cos(a + PI / 10)) / 2f, 86f, a, 2 * PI / 10, 0.96f);
+        }
+        if (look.floodlit) {                                 // slim masts among the trees
+            for (float[] p : pylons(84f, 22f, 0.42f, true)) {
+                bulbs.add(p);
+            }
+            lamps = bulbs.toArray(new float[0][]);
+        }
+    }
+
+    private void bulb(List<float[]> to, float ang, float r, float y, float size, float glow) {
+        float[] p = at(ang, r, y);
+        if (Math.abs(ang) > 0.10f) {                         // the sight screen would hide it
+            to.add(new float[]{p[0], p[1], p[2], size, glow});
         }
     }
 
@@ -357,6 +382,11 @@ final class Stadium {
     /** Fields and hills beyond the ground. The grass picture gives them grain. */
     private void land(int near, int far, float hills) {
         float[] r = {77.2f, 92f, 112f, 145f, 190f, 250f, 330f};
+        if (look.venue <= Level.TOWN && look.floodlit) {     // the floodlights only reach so far
+            boolean night = look.light == Level.NIGHT;
+            near = mixed(near, near, 0f, night ? 0.62f : 0.80f);
+            far = mixed(far, far, 0f, night ? 0.13f : 0.42f);
+        }
         for (int i = 0; i < SEG; i++) {
             float a0 = i * 2f * PI / SEG, a1 = (i + 1) * 2f * PI / SEG;
             for (int k = 0; k < r.length - 1; k++) {
@@ -388,9 +418,28 @@ final class Stadium {
     private void water(float mid, float half, float r0, float r1) {
         float[] r = {r0, r0 + 14f, r0 + 40f, r0 + 90f, r1};
         int n = 24;
-        boolean gold = look.light == Level.EVENING;
-        int[] c = gold ? new int[]{col(.30f, .34f, .40f, 0), col(.36f, .38f, .42f, 0), col(.52f, .46f, .42f, 0), col(.78f, .62f, .46f, 0), col(.98f, .80f, .56f, .3f)}
-                : new int[]{col(.18f, .32f, .42f, 0), col(.22f, .38f, .48f, 0), col(.30f, .46f, .56f, 0), col(.42f, .58f, .66f, 0), col(.62f, .74f, .80f, 0)};
+        int[] c;
+        switch (look.light) {
+            case Level.EVENING:
+                c = new int[]{col(.30f, .34f, .40f, 0), col(.36f, .38f, .42f, 0), col(.52f, .46f, .42f, 0), col(.78f, .62f, .46f, 0), col(.98f, .80f, .56f, .3f)};
+                break;
+            case Level.DUSK:
+                c = new int[]{col(.10f, .12f, .20f, 0), col(.15f, .16f, .26f, 0), col(.25f, .23f, .35f, 0), col(.42f, .32f, .42f, 0), col(.66f, .45f, .44f, .2f)};
+                break;
+            case Level.NIGHT:
+                c = new int[]{col(.04f, .06f, .11f, 0), col(.05f, .08f, .14f, 0), col(.07f, .11f, .18f, 0), col(.10f, .14f, .23f, 0), col(.15f, .18f, .28f, 0)};
+                break;
+            default:
+                c = new int[]{col(.18f, .32f, .42f, 0), col(.22f, .38f, .48f, 0), col(.30f, .46f, .56f, 0), col(.42f, .58f, .66f, 0), col(.62f, .74f, .80f, 0)};
+                break;
+        }
+        for (int i = 0; i < (look.floodlit ? 46 : 0); i++) {          // lamps on the far shore, drawn out by the ripples
+            float a = mid + (rnd.nextFloat() - 0.5f) * 1.9f * half, w = 0.0012f + 0.0016f * rnd.nextFloat(), from = r0 + (r1 - r0) * (0.20f + 0.25f * rnd.nextFloat());
+            float to = Math.min(r1 - 2f, from + (r1 - r0) * (0.18f + 0.30f * rnd.nextFloat())), g = 0.35f + 0.45f * rnd.nextFloat();
+            boolean cool = rnd.nextInt(4) == 0;
+            int dim = c[1] & 0xFFFFFF00, lamp = cool ? col(.70f * g, .85f * g, g, .5f) : col(g, .76f * g, .42f * g, .5f);
+            plain.quad(at(a - w, from, 0.13f), at(a + w, from, 0.13f), at(a + w, to, 0.13f), at(a - w, to, 0.13f), dim, dim, lamp, lamp, .5f, .5f, .5f, .5f);
+        }
         for (int i = 0; i < n; i++) {
             float a0 = mid - half + 2 * half * i / n, a1 = mid - half + 2 * half * (i + 1) / n;
             for (int k = 0; k < r.length - 1 && r[k] < r1; k++) {
@@ -439,7 +488,8 @@ final class Stadium {
         screens.quad(at(ang - w, q, 1.7f), at(ang + w, q, 1.7f), at(ang + w, q, 6.3f), at(ang - w, q, 6.3f), c, c, c, c, 0, 1, 1, 0);
     }
 
-    private void whiteScreens() {
+    /** The sight screens behind the bowler's arm: white by day, dark under lights. */
+    private void sightScreens() {
         if (look.venue == Level.VILLAGE) {
             sprite(props, "sightscreen", 0f, 73.2f, 0f, 1f, 1f);
             sprite(props, "sightscreen", PI, 73.2f, 0f, 1f, 1f);
@@ -518,7 +568,7 @@ final class Stadium {
             float bay = i % 6 == 0 ? 0.80f : 1f;
             float u = 1f;
             float v = rows / 8f;
-            float side = 0.90f + 0.10f * (float) Math.cos(a0 * 4);         // brighter under each pylon
+            float side = look.floodlit ? 0.90f + 0.10f * (float) Math.cos(a0 * 4) : look.sunny((a0 + a1) / 2);         // brighter under each pylon
             seats.quad(at(a0, r0, y0), at(a1, r0, y0), at(a1, r1, y1), at(a0, r1, y1),
                     grey(lit0 * bay * side), grey(lit0 * bay * side), grey(lit1 * bay * side), grey(lit1 * bay * side),
                     0, v, u * 0.88f * (r0 + r1) / 160f * 2f, 0);
@@ -540,7 +590,7 @@ final class Stadium {
                 float u0 = rnd.nextInt(20) / 20f;
                 int row = rnd.nextInt(2);
                 float v0 = row * 0.25f;
-                float l = lit * (0.86f + 0.24f * rnd.nextFloat()) * (0.90f + 0.10f * (float) Math.cos(mid * 4));
+                float l = lit * (0.86f + 0.24f * rnd.nextFloat()) * (look.floodlit ? 0.90f + 0.10f * (float) Math.cos(mid * 4) : look.sunny(mid));
                 // alpha = this strip's random phase, used by the crowd shader
                 int c0 = col(l * 0.80f, l * 0.82f, l * 0.90f, rnd.nextFloat());
                 int c = (c0 & 0xFF) | col(l, l * 0.98f, l * 0.95f, 0);
@@ -557,7 +607,7 @@ final class Stadium {
     }
 
     private void roof(float[][] gaps) {
-        boolean small = look.venue == Level.CITY;
+        boolean small = look.venue == Level.CITY, noon = look.light == Level.DAY;
         float in = small ? 88f : 90f, out = small ? 110f : 116f, yi = small ? 36.5f : 42.5f, yo = small ? 33f : 37f;
         for (int i = 0; i < SEG; i++) {
             float a0 = i * 2f * (float) Math.PI / SEG, a1 = (i + 1) * 2f * (float) Math.PI / SEG;
@@ -565,13 +615,13 @@ final class Stadium {
                 continue;
             }
             float rib = i % 2 == 0 ? 1f : 0.90f;
-            // underside glows with bounced floodlight; top catches the dusk
-            plain.quad(at(a0, out, yo), at(a1, out, yo), at(a1, in, yi), at(a0, in, yi),
-                    col(.20f * rib, .24f * rib, .30f * rib, 0), col(.20f * rib, .24f * rib, .30f * rib, 0),
-                    col(.62f * rib, .68f * rib, .74f * rib, .15f), col(.62f * rib, .68f * rib, .74f * rib, .15f), .5f, .5f, .5f, .5f);
+            // underside glows with bounced floodlight, or lets a little daylight through
+            int back = noon ? col(.34f * rib, .38f * rib, .43f * rib, 0) : col(.20f * rib, .24f * rib, .30f * rib, 0);
+            int lip = noon ? col(.60f * rib, .65f * rib, .70f * rib, .1f) : col(.62f * rib, .68f * rib, .74f * rib, .15f);
+            plain.quad(at(a0, out, yo), at(a1, out, yo), at(a1, in, yi), at(a0, in, yi), back, back, lip, lip, .5f, .5f, .5f, .5f);
             // lamp strip round the inner lip
-            plain.quad(at(a0, in, yi), at(a1, in, yi), at(a1, in - 0.4f, yi + 1.3f), at(a0, in - 0.4f, yi + 1.3f),
-                    col(1f, 1f, .92f, 1f), col(1f, 1f, .92f, 1f), col(.80f, .86f, .88f, 1f), col(.80f, .86f, .88f, 1f), .5f, .5f, .5f, .5f);
+            int l0 = noon ? col(.74f, .78f, .80f, 0) : col(1f, 1f, .92f, 1f), l1 = noon ? col(.86f, .90f, .92f, 0) : col(.80f, .86f, .88f, 1f);
+            plain.quad(at(a0, in, yi), at(a1, in, yi), at(a1, in - 0.4f, yi + 1.3f), at(a0, in - 0.4f, yi + 1.3f), l0, l0, l1, l1, .5f, .5f, .5f, .5f);
             // steel masts
             if (i % 3 == 0) {
                 float w = 0.004f;
@@ -580,15 +630,6 @@ final class Stadium {
                 plain.quad(at(a0 - w, out - 1f, yo - 3f), at(a0 + w, out - 1f, yo - 3f), at(a0 + w, m, t), at(a0 - w, m, t), c, c, c, c, .5f, .5f, .5f, .5f);
                 plain.quad(at(a0 - w * .4f, m, t), at(a0 + w * .4f, m, t), at(a0 + w * .4f, in + 1, yi + .4f), at(a0 - w * .4f, in + 1, yi + .4f), c, c, c, c, .5f, .5f, .5f, .5f);
             }
-        }
-    }
-
-    private void darkScreens() {
-        for (int e = 0; e < 2; e++) {
-            float a = e == 0 ? 0f : (float) Math.PI;
-            float w = 0.088f;
-            int c = col(.085f, .125f, .135f, 0), d = col(.125f, .18f, .19f, 0);
-            plain.quad(at(a - w, 73.2f, 0.2f), at(a + w, 73.2f, 0.2f), at(a + w, 73.2f, 6.6f), at(a - w, 73.2f, 6.6f), c, c, d, d, .5f, .5f, .5f, .5f);
         }
     }
 

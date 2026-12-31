@@ -1,10 +1,10 @@
-# Boundary: requirements (v4.1)
+# Boundary: requirements (v4.2)
 
 Boundary is a cricket game for Fire TV. You stand in front of the TV holding your phone like a
 bat, and the batter on screen does what you do.
 
 These are the owner's requirements from 30 and 31 December 2026, written as things that can be checked.
-The numbers (R1 to R11) are used by the automatic checks in `tools/verify/`, which print a pass or
+The numbers (R1 to R12) are used by the automatic checks in `tools/verify/`, which print a pass or
 a fail for each. Requirements from earlier versions are in
 [`docs/requirement-history.md`](docs/requirement-history.md).
 
@@ -74,7 +74,7 @@ clearly more boundaries than the wrong one, and good timing scores clearly more 
 - The target, runs needed and balls left are always on the TV.
 - The over number and its kind of bowling are on the TV during play, such as OVER 2/5 · SPIN.
 - The result lists the innings over by over, with the kind of bowling and the runs of each over.
-- A quick match can be set to 2, 5 or 10 overs, against easy, medium or hard bowling.
+- A quick match can be set to 2, 5 or 10 overs, against easy, medium or hard bowling, at any stadium (R12).
 
 **Done when** every match ends with the right result, harder bowling sets bigger targets, and the
 over-by-over list adds up to the score.
@@ -130,7 +130,7 @@ Winning a match opens the next level.
   | 5 | Harbour Ground | Dockers | 23 from 18 | yorkers |
   | 6 | Clock Tower | Traders | 25 from 18 | sharper fielders |
   | 7 | Bridge Stadium | Ferrymen | 32 from 24 | dry pitch: more turn |
-  | 8 | Old Fort | Sentinels | 38 from 24 | green pitch: the ball darts about |
+  | 8 | Old Fort | Sentinels | 37 from 24 | green pitch: the ball darts about |
   | 9 | City Stadium | Comets | 39 from 24 | hard pitch: quicker and higher |
   | 10 | Crown Arena | Night Owls | 45 from 30 | all five kinds of bowling |
   | 11 | The Furnace | Ironclads | 46 from 30 | dry pitch at night |
@@ -142,11 +142,40 @@ Winning a match opens the next level.
   or "Win with 2 balls to spare". Stars are for fun. Only winning opens the next level.
 - Any level already open can be played again. A worse result never takes stars away.
 - Progress is kept on the TV. It works the same for one player and for two partners.
-- A quick match, with your own overs and bowling, stays available beside the levels.
+- A quick match, set up as you like, stays available beside the levels.
 
 **Done when** only a win opens the next level, by phone and by TV remote; every level can be won; an
 average player wins the first almost always and the last about two times in five; no two levels look
 the same; and progress is still there after the TV app is closed.
+
+## R12. Choose the stadium, the time of day and the pitch
+
+For a quick match the player chooses where and when it is played, on the phone or with the TV remote.
+
+- **Stadium:** any of the 12, none of them locked. Each has its own surroundings, crowd and opponents.
+- **Time of day:** day, evening, dusk or night. Sky, sunlight and shadows change with it. At dusk and at
+  night the floodlights are on and windows are lit. On the small grounds birds sing by day and crickets
+  by night.
+- **Pitch:** four kinds, which look different and play differently.
+
+  | Pitch | Looks like | What the ball does |
+  |---|---|---|
+  | True | straw with a little grass | even bounce, fair to bat and ball |
+  | Green | mown grass | mostly fast bowling, which darts about after it lands |
+  | Dry | cracked, dusty earth | lots of spin, which turns much more |
+  | Hard | pale, rolled clay | comes quicker and bounces higher |
+
+- Playing with the turn gives a cleaner hit than playing against it. When it was the pitch that beat the
+  batter, the screen says so.
+- The target allows for the pitch, so the chase stays fair.
+- The phone shows a picture of each stadium at each time of day, and of each pitch. The TV shows the
+  ground itself behind the menu.
+- The TV remembers the choice. Levels keep their own stadium, time and pitch.
+
+**Done when** all 192 combinations can be chosen, from the phone and with the TV remote; every stadium is
+drawn at all four times of day, and no two of them look the same; the four pitches look different and do
+what the table says; an average player has about the same chance on each of them; and the choice is
+still there after the TV app is closed.
 
 ## Not included
 
@@ -166,3 +195,5 @@ real Fire TV or phone. Try these on real devices after each release:
 6. Two phones together.
 7. Win level 1 and go on to level 2. The new ground should appear within a few seconds. Then close the
    TV app, open it again, and see that level 2 is still open.
+8. In a quick match menu, change the stadium, the time and the pitch a few times on the phone. The ground
+   on the TV should follow within a few seconds.
