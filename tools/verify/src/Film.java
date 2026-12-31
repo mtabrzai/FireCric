@@ -341,12 +341,12 @@ public class Film {
             g.drawImage(s, 0, 0, null);
             g.drawImage(hb.img, 0, 0, null);
             if (caption != null) {
-                g.setFont(big);
-                int wide = Math.max(300, g.getFontMetrics().stringWidth(caption) + 56);
+                g.setFont(big.deriveFont(18f));
+                int wide = Math.max(300, g.getFontMetrics().stringWidth(caption) + 48), mid = 767;
                 g.setColor(new Color(0xD7FF67));
-                g.fillRoundRect(820 - wide / 2, 30, wide, 54, 54, 54);      // between the score and the field map
+                g.fillRoundRect(mid - wide / 2, 32, wide, 50, 50, 50);      // in the gap between the score and the field map
                 g.setColor(new Color(0x061614));
-                g.drawString(caption, 820 - g.getFontMetrics().stringWidth(caption) / 2, 64);
+                g.drawString(caption, mid - g.getFontMetrics().stringWidth(caption) / 2, 63);
             }
             g.setColor(new Color(0x0C2723));
             g.fillRect(W, 0, P, H);
