@@ -153,6 +153,39 @@ def birds(d=14.0):
     return out + band(echo, 200, 3200)
 
 
+def crickets(d=14.0):
+    """A warm night: field crickets near and far, a tree cricket's soft trill, and an owl in the wood."""
+    n = int(SR * d)
+    buf = np.zeros(n * 2)
+
+    def pulse(f, w):
+        x = t(w)
+        return np.sin(2 * np.pi * f * x + 0.5 * np.sin(2 * np.pi * 2 * f * x) * 0.2) * np.sin(np.pi * x / w) ** 1.5
+
+    for f, a, every, beats in ((4350, .30, .46, 4), (4120, .20, .53, 3), (4620, .15, .41, 4), (4480, .11, .60, 3), (3980, .09, .49, 4)):
+        at = rng.uniform(0, 0.4)
+        while at < d:
+            if (at * 0.23 + a * 7) % 1 < 0.86:                # each one rests now and then
+                for k in range(beats):
+                    place(buf, pulse(f * rng.uniform(0.997, 1.003), 0.017), at + k * 0.030, a * (0.75 + 0.25 * k / beats) * rng.uniform(0.85, 1.05))
+            at += every * rng.uniform(0.94, 1.08)
+    for at in (4.1, 11.3):                                    # hoo ... hu, hu-hoooo
+        for dt, w, a in ((0, .42, .8), (1.15, .13, .4), (1.40, .80, 1)):
+            x = t(w)
+            f = 372 + 16 * np.sin(np.pi * x / w) + 5 * np.sin(2 * np.pi * 5.5 * x)
+            place(buf, np.sin(2 * np.pi * np.cumsum(f) / SR) * np.sin(np.pi * x / w) ** 0.7, at + dt, 0.13 * a)
+    out = buf[:n] + buf[n:]
+    x = np.arange(n) / SR
+    out += 0.035 * np.sin(2 * np.pi * 3050 * x) * (0.5 + 0.5 * np.sin(2 * np.pi * 44 * x)) * (0.7 + 0.3 * np.sin(2 * np.pi * 2 * x / d))
+    wind = band(rng.standard_normal(n), 100, 520)
+    out += wind / np.abs(wind).max() * 0.030
+    echo = np.roll(out, int(0.13 * SR)) * 0.16 + np.roll(out, int(0.27 * SR)) * 0.08
+    out = out + band(echo, 200, 5200)
+    w = int(0.04 * SR)
+    busy = np.convolve(np.resize(np.abs(out), n + w), np.ones(w), "valid")[:n]
+    return np.roll(out, -(int(busy.argmin()) + w // 2))      # the loop joins in the quietest moment
+
+
 def bell(f, d=1.3):
     x = t(d)
     return sum(a * np.sin(2 * np.pi * f * k * x) * np.exp(-x / c) for k, a, c in ((1, 1, .42), (2.0, .42, .30), (3.01, .22, .16), (4.17, .12, .09), (5.43, .07, .05))) * np.clip(x / 0.002, 0, 1) * np.clip((d - x) / 0.25, 0, 1)
@@ -185,6 +218,9 @@ def save(name, x, peak=0.9, q=4):
 
 
 def main():
+    if sys.argv[1:] == ["crickets"]:                          # the others come out as they are: each draws on the same dice
+        save("crickets", crickets(), 0.50, 3)
+        return
     save("bat_big", bat(1.0), 0.95)
     save("bat_mid", bat(0.45), 0.8)
     save("bat_soft", band(bat(0.1), 100, 2600), 0.5)
@@ -225,6 +261,7 @@ def main():
     place(small, v / np.abs(v).max() * np.abs(small).max(), 0.08, 0.9)
     save("cheer_small", small, 0.80)
     save("birds", birds(), 0.55, 3)
+    save("crickets", crickets(), 0.50, 3)
     save("star", room(bell(1174.7), 0.7, 0.08), 0.75)
     save("levelup", fanfare(), 0.85)
 

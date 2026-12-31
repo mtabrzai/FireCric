@@ -43,7 +43,7 @@ public final class Scene {
     private Model ball, stump, bail;
 
     private int skin, decal, shadow, stat, crowd, ground, pitch, fx, cut;
-    private int tGrass, tPitch, tCrowd, tBoards, tStand, tFx, tWhite, tBall, tScreen, tNumbers;
+    private int tGrass, tCrowd, tBoards, tStand, tFx, tWhite, tBall, tScreen, tNumbers;
     /** The ground on screen, its own pictures, and the journey to the next one. */
     private Look look, wanted;
     private double wantedSince;
@@ -162,7 +162,6 @@ public final class Scene {
         stump = Model.post(0.019f, 0f, 0.711f, 10, 4);
         bail = Model.post(0.0115f, -0.055f, 0.055f, 8, 4);
         tGrass = load("tex/grass.jpg", true, true, 1);
-        tPitch = load("tex/pitch.png", false, true, 1);
         tCrowd = load("tex/crowd.png", true, true, 1);
         tBoards = load("tex/boards.jpg", true, true, 1);
         tStand = load("tex/stand.jpg", true, true, 1);
@@ -236,7 +235,7 @@ public final class Scene {
     /** Pictures this ground needs that are not loaded yet. */
     private List<String> missing(Look to) {
         List<String> l = new ArrayList<String>();
-        String[] all = {to.sky, to.turf, to.sheet, to.trees ? "trees" : ""};
+        String[] all = {to.sky, to.turf, to.sheet, to.strip, to.trees ? "trees" : ""};
         for (String n : all) {
             if (!n.isEmpty() && !local.containsKey(n)) {
                 l.add(n);
@@ -247,15 +246,15 @@ public final class Scene {
 
     private Gl.Pixels picture(String name) throws IOException {
         boolean photo = name.startsWith("sky") || name.startsWith("ground");
-        boolean sky = name.startsWith("sky");
-        Gl.Pixels p = decode("tex/" + name + (photo ? ".jpg" : ".png"), sky && widest < 4096 || !sky && quality == 0 ? 2 : 1);
+        boolean sky = name.startsWith("sky"), near = name.startsWith("pitch");        // the pitch is right in front of the camera
+        Gl.Pixels p = decode("tex/" + name + (photo ? ".jpg" : ".png"), sky && widest < 4096 || !sky && !near && quality == 0 ? 2 : 1);
         p.name = name;
         return p;
     }
 
     private static int keep(Gl.Pixels p) {
         boolean sky = p.name.startsWith("sky");
-        return Gl.texture(p, !p.name.startsWith("ground"), !sky);
+        return Gl.texture(p, !p.name.startsWith("ground") && !p.name.startsWith("pitch"), !sky);
     }
 
     /** Builds and decodes the next ground in the background, one picture at a time, to keep memory low. */
@@ -264,6 +263,7 @@ public final class Scene {
         final List<String> need;
         final Map<String, Integer> got = new HashMap<String, Integer>();
         final BlockingQueue<Gl.Pixels> ready = new ArrayBlockingQueue<Gl.Pixels>(1);
+        final Stadium keep;                      // only the pitch is different: the stands stay
         volatile Stadium built;
         volatile boolean cancelled, failed;
 
@@ -271,13 +271,14 @@ public final class Scene {
             super("boundary-ground");
             this.to = to;
             need = missing(to);
+            keep = to.sameGround(look) ? stadium : null;
             setPriority(Thread.NORM_PRIORITY - 1);
         }
 
         @Override
         public void run() {
             try {
-                Stadium s = new Stadium(to, sprites);
+                Stadium s = keep != null ? keep : new Stadium(to, sprites);
                 for (String n : need) {
                     Gl.Pixels p = picture(n);
                     while (!cancelled && !ready.offer(p, 100, TimeUnit.MILLISECONDS)) {
@@ -297,15 +298,15 @@ public final class Scene {
 
     /** True while the ground for the chosen match is still on its way. */
     public boolean arriving() {
-        Look l = look;
-        return l == null || l != Look.of(match.level()) && l != stuck;
+        Look l = look, want = Look.of(match.place());
+        return l == null || l != want && want != stuck;
     }
 
-    private Look stuck;              // a ground that could not be loaded: play on where we are
+    private volatile Look stuck;     // a ground that could not be loaded: play on where we are
 
     /** Moves on towards the chosen ground; call once a frame. */
     private void travel(double now) {
-        Look want = Look.of(match.level());
+        Look want = Look.of(match.place());
         if (trip == null) {
             if (want == look || want == stuck) {
                 return;
@@ -353,26 +354,28 @@ public final class Scene {
 
     /** Loads the ground for the chosen match at once. */
     public void settle() throws IOException {
-        Look want = Look.of(match.level());
+        Look want = Look.of(match.place());
         if (want == look) {
             return;
         }
         for (String n : missing(want)) {
             local.put(n, keep(picture(n)));
         }
-        arrive(want, new Stadium(want, sprites));
+        arrive(want, want.sameGround(look) ? stadium : new Stadium(want, sprites));
     }
 
     private void arrive(Look l, Stadium s) {
-        s.upload();
-        if (stadium != null) {
-            stadium.release();
+        if (s != stadium) {
+            s.upload();
+            if (stadium != null) {
+                stadium.release();
+            }
+            stadium = s;
         }
-        stadium = s;
         look = l;
         sweep();
         for (String n : new ArrayList<String>(local.keySet())) {
-            if (!n.equals(l.sky) && !n.equals(l.turf) && !n.equals(l.sheet) && !(l.trees && n.equals("trees"))) {
+            if (!n.equals(l.sky) && !n.equals(l.turf) && !n.equals(l.sheet) && !n.equals(l.strip) && !(l.trees && n.equals("trees"))) {
                 GLES20.glDeleteTextures(1, new int[]{local.remove(n)}, 0);
             }
         }
@@ -555,8 +558,14 @@ public final class Scene {
                 break;
             case Match.EV_BOUNCE: {
                 float x = match.delivery().pitchX, z = match.delivery().pitchZ;
-                for (int i = 0; i < 9; i++) {
-                    spark(x + r() * .05f, .04f, z, r() * .5f, .5f + .5f * rnd.nextFloat(), .6f + r() * .6f, .45f, .16f, 1);
+                boolean dry = look.pitch == Level.DRY, green = look.pitch == Level.GREEN;
+                // a dry pitch goes up in dust, a green one gives a few blades of grass, a hard one hardly anything
+                for (int i = 0; i < (dry ? 26 : green ? 4 : look.pitch == Level.HARD ? 3 : 9); i++) {
+                    float k = dry ? 1f + 0.9f * rnd.nextFloat() : 1f;
+                    spark(x + r() * .05f * k, .04f, z, r() * .5f * k, (.5f + .5f * rnd.nextFloat()) * (dry ? 1.3f : 1f), .6f + r() * .6f * k, .45f * k, .16f * k, 1);
+                }
+                for (int i = 0; i < (green ? 10 : 0); i++) {
+                    spark(x + r() * .04f, .05f, z, r() * .7f, .9f + .8f * rnd.nextFloat(), .9f + r() * .8f, .5f, .022f, 12);
                 }
                 break;
             }
@@ -633,7 +642,7 @@ public final class Scene {
     private static final float[][] KIND = { // r g b a, channel, gravity, additive
             {1f, .96f, .72f, 1f, 0, 0f}, {.80f, .68f, .46f, .55f, 1, -.2f}, {.95f, 1f, .60f, .9f, 2, 0f}, {.45f, .72f, .35f, .4f, 1, -.3f},
             {1f, .45f, .30f, 1f, 0, -5f}, {.84f, 1f, .40f, 1f, 0, -4f}, {.45f, .70f, 1f, 1f, 0, -4f}, {1f, .62f, .35f, 1f, 0, -4f},
-            {.84f, 1f, .40f, 2f, 3, 0f}, {1f, .48f, .35f, 2f, 3, 0f}, {.36f, .56f, 1f, 2f, 3, 0f}, {1f, .80f, .26f, 2f, 3, 0f}};
+            {.84f, 1f, .40f, 2f, 3, 0f}, {1f, .48f, .35f, 2f, 3, 0f}, {.36f, .56f, 1f, 2f, 3, 0f}, {1f, .80f, .26f, 2f, 3, 0f}, {.46f, .68f, .26f, 2f, 3, -7f}};
 
     private void quad(float x, float y, float z, float s, float r, float g, float b, float a) {
         if (fxCount >= 700) {
@@ -706,7 +715,7 @@ public final class Scene {
             cam.fix(still);
         }
         cam.matrix(view);
-        M4.perspective(proj, cam.fov, (float) w / h, 0.12f, 420f);
+        M4.perspective(proj, cam.fov, (float) w / h, 0.12f, 480f);          // far enough to see the sky from the back of the stands
         M4.mul(vp, proj, view);
 
         GLES20.glViewport(0, 0, w, h);
@@ -1269,7 +1278,7 @@ public final class Scene {
         stadium.rope.draw();
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tStand);
         stadium.seats.draw();
-        GLES20.glUniform1f(u(stat, "uGlow"), look.venue == Level.VILLAGE ? 0f : 0.25f);
+        GLES20.glUniform1f(u(stat, "uGlow"), look.venue == Level.VILLAGE ? look.floodlit ? 0.18f : 0f : 0.25f);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tScreen);
         stadium.screens.draw();
         // LED boards slide along and swap artwork every few seconds; a town's are only painted
@@ -1291,16 +1300,16 @@ public final class Scene {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tCrowd);
         stadium.crowd.draw();
 
-        useStatic(cut, 0f, look.thick * (look.light == Level.NIGHT ? 0.25f : 1f), look.props);
+        // lit windows carry through the dark; trees do not
+        useStatic(cut, 0f, look.thick * (look.light == Level.NIGHT ? 0.25f : !look.floodlit ? 1f : look.trees ? 0.6f : 0.3f), look.props);
         if (!look.sheet.isEmpty()) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, local.get(look.sheet));
             stadium.props.draw();
         }
         if (look.trees) {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, local.get("trees"));
-            if (look.light == Level.DUSK) {
-                GLES20.glUniform3f(u(cut, "uTint"), 0.46f, 0.50f, 0.62f);
-            }
+            three(cut, "uTint", look.treeTone);
+            GLES20.glUniform1f(u(cut, "uHaze"), look.thick);
             stadium.trees.draw();
         }
 
@@ -1311,7 +1320,7 @@ public final class Scene {
 
     private void drawPitch() {
         useStatic(pitch, 0f, look.thick * 0.7f, look.pitchTone);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tPitch);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, local.get(look.strip));
         GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL);
         GLES20.glPolygonOffset(-1f, -2f);
         stadium.pitch.draw();
@@ -1344,17 +1353,22 @@ public final class Scene {
         // glow of the lamps, brightest when they face the camera
         for (float[] l : stadium.lamps) {
             float d = M4.len(l[0] - cam.ex, l[1] - cam.ey, l[2] - cam.ez);
-            quad(l[0] - (l[0] - cam.ex) / d * 4f, l[1] - (l[1] - cam.ey) / d * 4f, l[2] - (l[2] - cam.ez) / d * 4f, l[3], 0.86f, 0.93f, 1f, l[3] > 20f ? 0.62f : 0.42f);
+            boolean warm = l.length > 4;                   // a bulb on a string, not a floodlight
+            float near = warm ? 1f : 4f;
+            quad(l[0] - (l[0] - cam.ex) / d * near, l[1] - (l[1] - cam.ey) / d * near, l[2] - (l[2] - cam.ez) / d * near, l[3],
+                    warm ? 1f : 0.86f, warm ? 0.76f : 0.93f, warm ? 0.42f : 1f, warm ? l[4] : l[3] > 20f ? 0.62f : 0.42f);
         }
         if (ph == Match.Phase.FINISHED && m.won() && m.phaseTime() < 16f) {
             party(m, dt);
         }
         flushFx(0, true);
-        if (look.number > 10) {
+        if (look.floodlit && look.number > 10) {
             beams();
+        } else if (look.floodlit && look.number == 5) {
+            lighthouse();
         }
         // camera flashes in the crowd, more of them when something happens
-        int n = !look.floodlit ? 0 : 2 + (int) (26 * loud);
+        int n = !look.floodlit || stadium.flashes.length == 0 ? 0 : (int) ((2 + 26 * loud) * Math.min(1f, 0.15f + stadium.flashes.length / 420f));
         for (int i = 0; i < n; i++) {
             if (rnd.nextFloat() < 0.10f) {
                 float[] f = stadium.flashes[rnd.nextInt(stadium.flashes.length)];
@@ -1367,6 +1381,11 @@ public final class Scene {
                 float[] f = stadium.flashes[i];
                 float on = 0.5f + 0.5f * (float) Math.sin(clock * (0.6f + i % 7 * 0.13f) + i * 2.4f);
                 quad(f[0], f[1], f[2], 0.75f, 0.90f, 0.95f, 1f, on);
+            }
+            for (int i = 0; i < (look.venue == Level.VILLAGE ? 70 : 0); i++) {       // fireflies along the hedge
+                float a = i * 2.399f + 0.05f * (float) Math.sin(clock * 0.31f + i), far = 71.5f + i * 7 % 13 + 0.6f * (float) Math.sin(clock * 0.5f + i * 1.7f);
+                float on = Math.max(0f, (float) Math.sin(clock * (0.9f + i % 5 * 0.16f) + i * 1.9f));
+                quad((float) Math.sin(a) * far, 0.6f + i % 6 * 0.42f + 0.25f * (float) Math.sin(clock * 0.8f + i), (float) -Math.cos(a) * far, 0.42f, 0.80f, 1f, 0.34f, on * on);
             }
         }
         flushFx(0, true);
@@ -1432,6 +1451,32 @@ public final class Scene {
             float a = rnd.nextFloat() * 6.28f;
             burst((float) Math.sin(a) * 96f, 52f + 22f * rnd.nextFloat(), (float) Math.cos(a) * 96f, rnd.nextInt(3));
             nextRocket = 0.45f;
+        }
+    }
+
+    /** The lamp of the harbour lighthouse going round, and flashing as it passes. */
+    private void lighthouse() {
+        float x = (float) Math.sin(-0.215f) * 144f, y = 30.4f, z = (float) -Math.cos(-0.215f) * 144f;
+        float ex = cam.ex - x, ey = cam.ey - y, ez = cam.ez - z, d = M4.len(ex, ey, ez);
+        for (int i = 0; i < 2; i++) {
+            float a = clock * 0.7f + i * 3.1416f, dx = (float) Math.sin(a), dz = (float) Math.cos(a), len = 95f;
+            float px = -ey * dz, py = ez * dx - ex * dz, pz = ey * dx, l = Math.max(0.001f, M4.len(px, py, pz));      // across the line of sight
+            px /= l;
+            py /= l;
+            pz /= l;
+            float w0 = 0.7f, w1 = 8.5f, tx = x + dx * len, tz = z + dz * len, toward = (dx * ex + dz * ez) / d;
+            float[][] v = {{x - px * w0, y - py * w0, z - pz * w0, 120}, {x + px * w0, y + py * w0, z + pz * w0, 120},
+                    {tx + px * w1, y + py * w1, tz + pz * w1, 0}, {tx - px * w1, y - py * w1, tz - pz * w1, 0}};
+            int[] idx = {0, 1, 2, 0, 2, 3};
+            for (int k : idx) {
+                fxData.putFloat(v[k][0]).putFloat(v[k][1]).putFloat(v[k][2]);
+                fxData.put((byte) 255).put((byte) 240).put((byte) 200).put((byte) (int) v[k][3]);
+                fxData.putFloat(k == 0 || k == 3 ? 0.02f : 0.98f).putFloat(0.5f);
+            }
+            fxCount++;
+            flushFx(3, true);
+            quad(x + ex / d * 3f, y + ey / d * 3f, z + ez / d * 3f, 7f + 22f * M4.ss(0.90f, 1f, toward), 1f, 0.94f, 0.76f, 0.35f + 0.6f * M4.ss(0.86f, 1f, toward));
+            flushFx(0, true);
         }
     }
 

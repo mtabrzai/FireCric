@@ -88,6 +88,29 @@ public class LinkTest {
         });
         Check.that("R4", "auto or manual running can be chosen on the phone", set && tv.saves >= 3, "");
 
+        // ---- where and when: chosen on the phone, shown by the TV, and nonsense ignored
+        String[][] choose = {{"5", "3", "2", "HARBOUR GROUND", "DOCKERS"}, {"12", "0", "3", "GRAND FINAL", "UNBEATEN"}, {"1", "1", "1", "VILLAGE GREEN", "BAKERS"}};
+        int went = 0;
+        for (final String[] w : choose) {
+            p.brain.tap("set:ground:" + w[0]);
+            p.brain.tap("set:light:" + w[1]);
+            p.brain.tap("set:pitch:" + w[2]);
+            went += Tv.wait(2, new Tv.Until() {
+                @Override
+                public boolean yes() {
+                    return tv.m.place().home.ground.equals(w[3]) && tv.m.place().light == Integer.parseInt(w[1]) && tv.m.place().pitch == Integer.parseInt(w[2])
+                            && p.brain.get("stadium").equals(w[3]) && p.brain.get("side").equals(w[4]) && p.brain.get("set_light").equals(w[1])
+                            && p.brain.get("set_pitch").equals(w[2]) && p.brain.get("place").equals(w[0] + "_" + w[1]) && !p.brain.get("plays").isEmpty();
+                }
+            }) ? 1 : 0;
+        }
+        p.brain.tap("set:ground:many");
+        p.brain.tap("set:light:");
+        p.brain.tap("set:pitch:-7");
+        Person.nap(400);
+        Check.that("R12", "stadium, time of day and pitch are chosen on the phone and seen on both", went == 3 && tv.m.place().home.number == 1 && tv.m.place().light == 1
+                && tv.m.hasPhone(0) && p.brain.screen() == Brain.MENU, went + " of 3 choices");
+
         // ---- levels: seen and picked on the phone, closed ones refused by the TV
         tv.m.loadLadder("320000000000:3");
         p.brain.tap("set:mode:levels");

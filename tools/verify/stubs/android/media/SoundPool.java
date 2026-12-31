@@ -8,6 +8,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class SoundPool {
     public static final ConcurrentHashMap<String, Integer> HARNESS_PLAYED = new ConcurrentHashMap<String, Integer>();
+    /** How loud each looping sound is now. */
+    public static final ConcurrentHashMap<String, Float> HARNESS_LOUD = new ConcurrentHashMap<String, Float>();
+    private final List<String> streams = new ArrayList<String>();
     private final List<String> names = new ArrayList<String>();
     private OnLoadCompleteListener l;
 
@@ -61,10 +64,19 @@ public class SoundPool {
         String n = names.get(id - 1);
         Integer k = HARNESS_PLAYED.get(n);
         HARNESS_PLAYED.put(n, k == null ? 1 : k + 1);
-        return 1;
+        if (loop == -1) {
+            HARNESS_LOUD.put(n, a);
+        }
+        synchronized (streams) {
+            streams.add(n);
+            return streams.size();
+        }
     }
 
     public void setVolume(int s, float a, float b) {
+        synchronized (streams) {
+            HARNESS_LOUD.put(streams.get(s - 1), a);
+        }
     }
 
     public void autoPause() {

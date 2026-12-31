@@ -30,6 +30,9 @@ and this skill differ, `requirement.md` is right.
   `releases/<version>/` next to the older ones.
 - **R11 Levels to move up through.** Winning a match opens the next of 12 levels, each harder and each
   at its own ground. Stars for extra goals. Progress is kept. A quick match stays available.
+- **R12 Choose the stadium, the time of day and the pitch.** For a quick match, on the phone or with the
+  TV remote: any of the 12 stadiums; day, evening, dusk or night; a true, green, dry or hard pitch, each
+  playing differently. Levels keep their own.
 
 ## Decisions the owner has made
 

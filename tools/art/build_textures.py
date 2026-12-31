@@ -41,6 +41,25 @@ def save(a, name, **kw):
     print("%-14s %s %d KB" % (name, im.size, os.path.getsize(p) // 1024), flush=True)
 
 
+def few(a, name, colours=256):
+    """Saves with only the 256 colours that suit this picture best: half the size for a busy one."""
+    from scipy.cluster.vq import kmeans2
+    from scipy.spatial import cKDTree
+    a = np.clip(a, 0, 255)
+    q = a.reshape(-1, 4)
+    rng = np.random.default_rng(1)
+    paint = q[q[:, 2] > 200]
+    c, _ = kmeans2(np.concatenate([q[rng.choice(len(q), 60000)], paint[rng.choice(len(paint), 5000)]]), colours, minit="++", seed=1)
+    c = np.clip(np.round(c), 0, 255)
+    d, _ = cKDTree(c).query(c, k=2)
+    _, i = cKDTree(c).query(q + rng.normal(0, 0.45, q.shape) * np.median(d[:, 1]))          # noise hides the steps between them
+    im = Image.fromarray(i.reshape(a.shape[:2]).astype("u1"), "P")
+    im.putpalette(c[:, :3].astype("u1").tobytes())
+    p = os.path.join(OUT, name)
+    im.save(p, transparency=c[:, 3].astype("u1").tobytes(), optimize=True)
+    print("%-14s %s %d KB" % (name, im.size, os.path.getsize(p) // 1024), flush=True)
+
+
 def ss(a, b, x):
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
@@ -126,29 +145,81 @@ def grass(size=512):
     save(np.stack([a * 0.99, a * 1.01, a * 0.94], -1), "grass.jpg")
 
 
-def pitch(w=512, h=2048, wm=3.05, hm=23.6):
-    """The strip, bowler's end at the top of the image (v = 0 at z = -11.8)."""
+def cracked(X, Z, size, seed, wander=0.0):
+    """Dried mud: how far each point is from the nearest crack, and a shade for each plate."""
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(seed)
+    gx, gz = np.meshgrid(np.arange(-1.9, 1.9, size), np.arange(-12.3, 12.3, size))
+    pts = np.stack([gx.ravel(), gz.ravel()], 1)
+    n = len(pts)
+    pts = pts + rng.uniform(-0.42, 0.42, (n, 2)) * size                # uneven, but with no slivers
+    q = np.stack([X, Z], -1)
+    if wander:
+        h, w = X.shape
+        q = q + wander * np.stack([fbm(h, w, 40, 4, seed + 1) - 0.5, fbm(h, w, 40, 4, seed + 2) - 0.5], -1)
+    d, i = cKDTree(pts).query(q.reshape(-1, 2), k=2)
+    return ((d[:, 1] - d[:, 0]) / 2).reshape(X.shape), rng.normal(0, 1, n)[i[:, 0]].reshape(X.shape)
+
+
+def pitch(kind="true", w=512, h=2048, wm=3.05, hm=23.6):
+    """The strip, bowler's end at the top of the image (v = 0 at z = -11.8). Each kind shows how it will play."""
     y = (np.arange(h) + 0.5) / h * hm - hm / 2
     x = (np.arange(w) + 0.5) / w * wm - wm / 2
     X, Z = np.meshgrid(x, y)
     n1, n2, n3 = fbm(h, w, 14, 6, 21), fbm(h, w, 90, 4, 22), fbm(h, w, 5, 4, 23)
-    base = np.array([205, 180, 132.0])
-    g = base * (0.86 + 0.20 * n1 + 0.10 * (n2 - 0.5))[..., None]
-    g = g + np.array([-34, 6, -26]) * (ss(0.46, 0.66, n3) * 0.8)[..., None]     # live grass left on it
-    # fine cracks
-    cr = np.abs(fbm(h, w, 22, 3, 31) - 0.5)
-    k = (ss(0.012, 0.0, cr) * ss(0.45, 0.6, fbm(h, w, 6, 3, 33)) * 0.45)[..., None]
-    g = g * (1 - k) + np.array([120, 96, 64.0]) * k
+    wear, mark = 1.0, np.array([142, 112, 74.0])
+    if kind == "green":                                       # live grass, cut short along its length
+        blades = np.repeat(fbm(h // 4, w, 220, 2, 41), 4, 0) - 0.5
+        g = np.array([146, 176, 90.0]) * (0.86 + 0.20 * n1 + 0.10 * (n2 - 0.5))[..., None]
+        g = g * (1 + 0.42 * blades)[..., None]
+        g = g + np.array([40, 14, 22]) * (ss(0.52, 0.72, n3) * 0.50)[..., None]                  # straw showing through
+        g = g * (1 - 0.13 * ss(0.46, 0.64, fbm(h, w, 7, 4, 43)))[..., None]                      # damp patches
+        g = g * (1 + 0.05 * np.sign(np.sin(X * 2 * np.pi / 0.76)))[..., None]                    # roller stripes
+        wear, mark = 0.75, np.array([126, 112, 66.0])
+    elif kind == "dry":                                       # cracked and dusty
+        g = np.array([194, 150, 102.0]) * (0.86 + 0.20 * n1 + 0.12 * (n2 - 0.5))[..., None]
+        d1, tone = cracked(X, Z, 0.30, 51, 0.13)
+        d2, tone2 = cracked(X, Z, 0.105, 53, 0.05)
+        g = g * (1 + 0.030 * tone + 0.018 * tone2)[..., None]
+        dust = ss(0.44, 0.68, fbm(h, w, 6, 5, 55))
+        g = g * (1 - 0.55 * dust[..., None]) + np.array([220, 188, 146.0]) * (0.94 + 0.12 * n2)[..., None] * 0.55 * dust[..., None]
+        open_ = ss(0.40, 0.64, fbm(h, w, 6, 4, 57))                                              # the cracks gape in places
+        small = ss(0.0045, 0.0, d2) * ss(0.46, 0.66, fbm(h, w, 7, 3, 59)) * 0.38
+        big = ss(0.0035 + 0.0065 * open_, 0.0005, d1) * (0.30 + 0.55 * open_)
+        g = g * (1 + ss(0.030, 0.008, d1) * open_ * 0.10)[..., None]
+        k = np.clip(np.maximum(small, big), 0, 1)[..., None]
+        g = g * (1 - k) + np.array([88, 60, 38.0]) * k
+        wear, mark = 1.35, np.array([132, 92, 58.0])
+    elif kind == "hard":                                      # rolled flat, pale and shiny
+        g = np.array([220, 204, 164.0]) * (0.93 + 0.08 * n1 + 0.05 * (n2 - 0.5))[..., None]
+        g = g * (1 + 0.016 * np.sin(X * 2 * np.pi / 1.02 + 0.6))[..., None]                      # marks of the heavy roller
+        sheen = np.exp(-((X - 0.10) / 0.70) ** 2) * (0.45 + 0.70 * n3)
+        g = g + np.array([16, 16, 16.0]) * sheen[..., None]
+        d1, _ = cracked(X, Z, 0.55, 61, 0.22)
+        k = (ss(0.0040, 0.0, d1) * ss(0.44, 0.64, fbm(h, w, 5, 3, 63)) * 0.40)[..., None]
+        g = g * (1 - k) + np.array([150, 130, 98.0]) * k
+        g[..., 2] = np.minimum(g[..., 2], 194)                                                   # anything bluer is taken for paint
+        wear, mark = 0.45, np.array([176, 152, 112.0])
+    else:
+        g = np.array([205, 180, 132.0]) * (0.86 + 0.20 * n1 + 0.10 * (n2 - 0.5))[..., None]
+        g = g + np.array([-34, 6, -26]) * (ss(0.46, 0.66, n3) * 0.8)[..., None]                  # live grass left on it
+        # fine cracks
+        cr = np.abs(fbm(h, w, 22, 3, 31) - 0.5)
+        k = (ss(0.012, 0.0, cr) * ss(0.45, 0.6, fbm(h, w, 6, 3, 33)) * 0.45)[..., None]
+        g = g * (1 - k) + np.array([120, 96, 64.0]) * k
     # foot marks where bowlers land, scuffs at the batting crease, ball marks on a length
     rng = np.random.default_rng(4)
     dark = np.zeros((h, w))
     for cx, cz, rx, rz, k in ((0.55, -8.0, 0.32, 0.65, 0.55), (0.35, -6.9, 0.25, 0.8, 0.4), (-0.35, 8.95, 0.42, 0.22, 0.55), (-0.45, 9.7, 0.4, 0.3, 0.35), (0.40, 8.9, 0.3, 0.2, 0.3)):
         dark += k * np.exp(-(((X - cx) / rx) ** 2 + ((Z - cz) / rz) ** 2)) * (0.5 + 1.0 * n2)
+    if kind == "dry":                                         # the rough that spinners aim for
+        for cx, cz in ((-0.52, 5.6), (0.60, 5.9), (0.52, -5.6), (-0.60, -5.9)):
+            dark += 0.50 * np.exp(-(((X - cx) / 0.30) ** 2 + ((Z - cz) / 0.75) ** 2)) * (0.2 + 1.5 * n2)
     for _ in range(46):
         cx, cz = rng.normal(0.08, 0.28), rng.uniform(0.5, 7.5)
         dark += 0.32 * np.exp(-(((X - cx) / 0.03) ** 2 + ((Z - cz) / rng.uniform(0.04, 0.10)) ** 2))
-    dark = np.clip(dark, 0, 0.6)[..., None]
-    g = g * (1 - dark) + np.array([142, 112, 74.0]) * dark
+    dark = np.clip(dark * wear, 0, 0.6)[..., None]
+    g = g * (1 - dark) + mark * dark
 
     def paint(m, a=0.95):
         nonlocal g
@@ -162,7 +233,21 @@ def pitch(w=512, h=2048, wm=3.05, hm=23.6):
         paint((np.abs(np.abs(X) - 0.89) < 0.018) & (Z * s > 9.0) & (Z * s < 9.9), 0.6)            # wide guides
     edge = np.minimum(ss(wm / 2, wm / 2 - 0.16, np.abs(X)), ss(hm / 2, hm / 2 - 0.35, np.abs(Z)))
     edge = np.clip(edge * 1.5 - 0.5 * n2 * (1 - edge), 0, 1)
-    save(np.dstack([g, edge * 255]), "pitch.png")
+    a = np.dstack([g, edge * 255])
+    name = "pitch.png" if kind == "true" else "pitch_%s.png" % kind
+    few(a, name) if kind == "dry" else save(a, name)
+
+
+def pitch_green():
+    pitch("green")
+
+
+def pitch_dry():
+    pitch("dry")
+
+
+def pitch_hard():
+    pitch("hard")
 
 
 def text_panel(w, h, bg, items):
@@ -343,7 +428,7 @@ def crowd():
 
 def main(only):
     os.makedirs(OUT, exist_ok=True)
-    for f in (ground, grass, pitch, boards, sky, glow, stand, crowd):
+    for f in (ground, grass, pitch, pitch_green, pitch_dry, pitch_hard, boards, sky, glow, stand, crowd):
         if not only or f.__name__ in only:
             f()
 

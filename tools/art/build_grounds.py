@@ -423,14 +423,14 @@ class Art:
     def line(self, x0, y0, x1, y1, w, col, f=1.0):
         self.d.line((self.P(x0, y0), self.P(x1, y1)), fill=self.c(col, f), width=max(1, int(w * self.k)))
 
-    def fade(self, x0, y0, x1, y1, top, bottom):
-        """Darkens a block, from one strength at the top to another at the bottom."""
+    def fade(self, x0, y0, x1, y1, top, bottom, col=(10, 14, 20)):
+        """Darkens a block (or colours it), from one strength at the top to another at the bottom."""
         a, b = self.P(x0, y1), self.P(x1, y0)
         X0, Y0, X1, Y1 = [int(v) for v in (a[0], a[1], b[0], b[1])]
         g = np.linspace(top, bottom, max(1, Y1 - Y0)) * 255
         m = Image.fromarray(np.repeat(g[:, None], max(1, X1 - X0), 1).astype("u1"))
         al = self.im.crop((X0, Y0, X0 + m.size[0], Y0 + m.size[1])).getchannel("A")
-        self.im.paste(Image.new("RGBA", m.size, (10, 14, 20, 255)), (X0, Y0), Image.fromarray((np.asarray(m, float) * np.asarray(al, float) / 255).astype("u1")))
+        self.im.paste(Image.new("RGBA", m.size, tuple(col) + (255,)), (X0, Y0), Image.fromarray((np.asarray(m, float) * np.asarray(al, float) / 255).astype("u1")))
 
     def window(self, x, y, w, h, frame, lit=False, bars=(2, 2), arch=False):
         glass = (255, 206, 118) if lit else (74, 92, 108)
@@ -467,6 +467,19 @@ class Art:
         a, b = self.P(x0, y1), self.P(x1, y0)
         (self.g.ellipse if r else self.g.rectangle)((a[0], a[1], b[0], b[1]), fill=255)
 
+    def wash(self, x0, y0, x1, y1, top, bottom):
+        """Lamplight on whatever is painted there, from one strength at the top to another at the bottom."""
+        a, b = self.P(x0, y1), self.P(x1, y0)
+        X0, Y0, X1, Y1 = [int(v) for v in (a[0], a[1], b[0], b[1])]
+        g = np.repeat(np.linspace(top, bottom, max(1, Y1 - Y0))[:, None], max(1, X1 - X0), 1) * 255
+        box = (X0, Y0, X0 + g.shape[1], Y0 + g.shape[0])
+        al = np.asarray(self.im.crop(box).getchannel("A"), float) / 255
+        self.glow.paste(Image.fromarray(np.maximum(np.asarray(self.glow.crop(box), float), g * al).astype("u1")), (X0, Y0))
+
+    def lamp(self, x, y, r=0.16, col=(255, 236, 184)):
+        self.disc(x, y, r, col)
+        self.shine(x - r, y - r, x + r, y + r, 1)
+
     def roof(self, pts, col, rows, seed=0, f=1.0):
         """A tiled slope: pts are bottom-left, bottom-right, top-right, top-left."""
         rng = np.random.default_rng(seed)
@@ -502,7 +515,7 @@ class Art:
             y += sy
             r += 1
 
-    def done(self, seed=0, grain=0.10, tint=None):
+    def done(self, seed=0, grain=0.10, tint=None, dim=(0.42, 0.44, 0.62)):
         a = np.asarray(self.im, float).copy()
         a[..., :3] *= a[..., 3:] / 255
         a = a.reshape(self.h, self.S, self.w, self.S, 4).mean((1, 3))
@@ -512,7 +525,7 @@ class Art:
         g = np.asarray(self.glow, float).reshape(self.h, self.S, self.w, self.S).mean((1, 3)) / 255
         if g.max() > 0:                                       # evening: everything dims but the lamps
             halo = gaussian_filter(g, self.k / self.S * 0.55)[..., None] * np.array([150, 104, 46.0])
-            a[..., :3] = a[..., :3] * (np.array([0.42, 0.44, 0.62]) * (1 - g[..., None]) + g[..., None]) + halo * (1 - g[..., None])
+            a[..., :3] = a[..., :3] * (np.array(dim) * (1 - g[..., None]) + g[..., None]) + halo * (1 - g[..., None])
         if tint is not None:
             a[..., :3] *= np.array(tint)
         return a
@@ -533,17 +546,24 @@ def clock(a, x, y, r, lit=False):
     a.line(x, y, x + np.sin(-0.5) * r * 0.76, y + np.cos(-0.5) * r * 0.76, r * 0.07, (24, 24, 28))
 
 
-def pavilion():
+NEAR = (0.80, 0.80, 0.88)                                     # how much of the floodlight reaches the near buildings
+
+
+def pavilion(lit):
     a = Art(25, 11.4, 30)
     a.stones(0.8, 0, 24.2, 0.75, STONE, 1)
     a.boards(1.4, 0.75, 23.6, 4.1, WHITE)
     for i in range(3):
         a.rect(10.4 - i * 0.35, 0.75 - 0.25 * (i + 1), 14.6 + i * 0.35, 0.75 - 0.25 * i, STONE, 1.12 - 0.1 * i)
     for x in (2.3, 4.9, 7.5, 16.0, 18.6, 21.2):
-        a.window(x, 1.7, 1.5, 1.7, GREENP, bars=(3, 3))
+        a.window(x, 1.7, 1.5, 1.7, GREENP, lit, (3, 3))
     for x in (11.0, 12.6):
-        a.window(x, 0.8, 1.4, 2.7, GREENP, bars=(2, 4))
-    a.fade(1.4, 0.75, 23.6, 4.1, 0.62, 0.10)
+        a.window(x, 0.8, 1.4, 2.7, GREENP, lit, (2, 4))
+    if lit:
+        a.fade(1.4, 0.75, 23.6, 4.1, 0.34, 0.06, (255, 176, 84))
+        a.wash(1.4, 0.75, 23.6, 4.1, 0.80, 0.25)
+    else:
+        a.fade(1.4, 0.75, 23.6, 4.1, 0.62, 0.10)
     a.roof([(0.5, 3.6), (24.5, 3.6), (23.3, 4.6), (1.7, 4.6)], (84, 112, 96), 4, 3)          # veranda
     a.rect(0.5, 3.42, 24.5, 3.64, WHITE)
     a.roof([(1.2, 4.6), (23.8, 4.6), (20.6, 8.2), (4.4, 8.2)], TERRA, 13, 5)
@@ -556,7 +576,7 @@ def pavilion():
         a.line(12.5 - q, y, 12.5 + q, y, 0.05, WHITE, 0.84)
     a.line(9.0, 4.45, 12.5, 8.95, 0.26, GREENP)
     a.line(16.0, 4.45, 12.5, 8.95, 0.26, GREENP, 0.8)
-    clock(a, 12.5, 6.15, 0.82)
+    clock(a, 12.5, 6.15, 0.82, lit)
     a.line(12.5, 8.9, 12.5, 11.3, 0.09, (230, 230, 226))
     a.poly([(12.55, 11.2), (14.6, 10.95), (14.5, 10.3), (12.55, 10.2)], (215, 255, 103))
     a.poly([(12.55, 10.85), (14.55, 10.72), (14.52, 10.5), (12.55, 10.55)], (27, 87, 230))
@@ -567,23 +587,26 @@ def pavilion():
         a.rect(x0, 1.62, x1, 1.74, WHITE)
         for x in np.arange(x0 + 0.2, x1, 0.26):
             a.rect(x, 0.8, x + 0.08, 1.62, WHITE, 0.92)
-    return a.done(1, 0.05)
+    if lit:
+        for x in np.arange(2.2, 23.5, 2.3):
+            a.lamp(x, 3.24, 0.15)
+    return a.done(1, 0.05, dim=NEAR)
 
 
-def church():
+def church(lit):
     a = Art(27, 34, 13)
     a.stones(8.6, 0, 26.4, 6.6, STONE, 3)                    # nave
     for i in range(5):
-        a.window(10.6 + i * 3.1, 1.8, 1.2, 3.4, (204, 196, 178), bars=(2, 1), arch=True)
+        a.window(10.6 + i * 3.1, 1.8, 1.2, 3.4, (204, 196, 178), lit, (2, 1), True)
         a.rect(12.35 + i * 3.1, 0, 12.85 + i * 3.1, 5.4, STONE, 0.78)
     a.roof([(8.2, 6.5), (26.8, 6.5), (26.2, 11.6), (8.6, 11.6)], SLATE, 14, 4)
     a.stones(1.2, 0, 9.4, 17.4, STONE, 6, vary=0.10)         # tower
     a.fade(6.6, 0, 9.4, 17.4, 0.26, 0.26)
-    a.window(4.4, 11.6, 1.8, 3.6, (204, 196, 178), bars=(2, 1), arch=True)
+    a.window(4.4, 11.6, 1.8, 3.6, (204, 196, 178), lit, (2, 1), True)
     a.disc(5.35, 2.5, 0.98, (204, 196, 178))
     a.disc(5.35, 2.5, 0.85, (104, 72, 48))
     a.door(4.5, 0, 1.7, 2.5, (104, 72, 48), (204, 196, 178))
-    clock(a, 5.3, 9.4, 1.05)
+    clock(a, 5.3, 9.4, 1.05, lit)
     a.rect(0.8, 17.2, 9.8, 17.8, STONE, 1.10)
     for i in range(6):
         a.rect(0.9 + i * 1.62, 17.8, 1.8 + i * 1.62, 18.8, STONE, 1.02)
@@ -591,10 +614,13 @@ def church():
     a.poly([(8.7, 17.9), (5.3, 32.4), (5.3, 17.9)], SLATE, 0.78)
     a.line(5.3, 32, 5.3, 33.9, 0.14, (214, 190, 110))
     a.line(4.8, 33.2, 5.8, 33.2, 0.14, (214, 190, 110))
+    if lit:                                                   # lit from below
+        a.wash(1.2, 0, 9.4, 17.4, 0.10, 0.62)
+        a.wash(8.6, 0, 26.4, 6.6, 0.0, 0.40)
     return a.done(5, 0.12)
 
 
-def windmill():
+def windmill(lit):
     a = Art(20, 22, 22)
     a.poly([(6.2, 0), (13.8, 0), (12.2, 12.6), (7.8, 12.6)], WHITE)
     for i in range(22):                                       # rounded by shading
@@ -605,7 +631,7 @@ def windmill():
         a.poly([(x0, 0), (x1 + .03, 0), (X1 + .03, 12.6), (X0, 12.6)], WHITE, f)
     a.door(9.3, 0, 1.5, 2.6, (52, 96, 80))
     for y in (4.4, 7.2, 10):
-        a.window(9.6, y, 0.9, 1.1, (96, 62, 40))
+        a.window(9.6, y, 0.9, 1.1, (96, 62, 40), lit)
     a.poly([(7.4, 12.5), (12.6, 12.5), (12.0, 14.6), (10, 15.4), (8.0, 14.6)], (92, 72, 58))
     a.poly([(10, 12.5), (12.6, 12.5), (12.0, 14.6), (10, 15.4)], (92, 72, 58), 0.72)
     cx, cy = 10.0, 13.4
@@ -619,32 +645,42 @@ def windmill():
         for q in (0.0, 0.85, 1.7):
             a.line(cx + ux * 1.7 + vx * q, cy + uy * 1.7 + vy * q, cx + ux * 8.2 + vx * q, cy + uy * 8.2 + vy * q, 0.09, (226, 220, 204))
     a.disc(cx, cy, 0.5, (60, 48, 40))
+    if lit:
+        a.wash(6.2, 0, 13.8, 12.6, 0.12, 0.70)
+        a.wash(0, 5, 20, 22, 0.0, 0.18)
     return a.done(9, 0.06)
 
 
-def barn():
+def barn(lit):
     a = Art(26, 11, 24)
     wood = (126, 62, 46)
     a.boards(2, 0, 24, 5.4, wood, 0.34)
     for x in np.arange(2, 24, 0.5):
         a.line(x, 0, x, 5.4, 0.04, wood, 0.72)
-    a.rect(9.6, 0, 16.4, 4.6, (58, 38, 32))
-    for x0 in (9.8, 13.1):
+    a.rect(9.6, 0, 16.4, 4.6, (255, 190, 100) if lit else (58, 38, 32))
+    if lit:                                                   # one door stands open
+        a.shine(9.6, 0, 16.4, 4.5)
+        for x, h in ((13.6, 1.3), (15.0, 1.3), (14.3, 2.5)):
+            a.rect(x, h - 1.2, x + 1.3, h, (150, 96, 40))
+    for x0 in (9.8,) if lit else (9.8, 13.1):
         a.rect(x0, 0.1, x0 + 3.1, 4.4, wood, 0.86)
         a.line(x0, 0.2, x0 + 3.1, 4.3, 0.2, (232, 226, 212))
         a.line(x0, 4.3, x0 + 3.1, 0.2, 0.2, (232, 226, 212))
         a.line(x0, 4.3, x0 + 3.1, 4.3, 0.2, (232, 226, 212))
     for x in (4.2, 19.6):
-        a.window(x, 2.2, 1.7, 1.5, (232, 226, 212))
+        a.window(x, 2.2, 1.7, 1.5, (232, 226, 212), lit)
     a.fade(2, 3.6, 24, 5.4, 0.42, 0.0)
     a.roof([(1.2, 5.1), (24.8, 5.1), (23.4, 9.6), (2.6, 9.6)], (126, 118, 112), 12, 8)
     a.rect(2.5, 9.5, 23.5, 9.8, (126, 118, 112), 0.7)
     a.rect(6.6, 9.6, 7.9, 10.6, wood, 0.9)
     a.poly([(6.3, 10.5), (8.2, 10.5), (7.25, 11)], (126, 118, 112))
+    if lit:
+        a.glow.paste(0, tuple(int(v) for v in a.P(9.6, 4.6) + a.P(13.0, 0)))      # the closed door hides the light
+        a.lamp(12.95, 4.95, 0.20)
     return a.done(11, 0.14)
 
 
-def cottage(kind):
+def cottage(kind, lit):
     if kind == 0:                                             # thatch and white walls
         a = Art(16, 9.6, 26)
         a.rect(1.4, 0, 14.6, 4.4, (236, 226, 204))
@@ -652,21 +688,23 @@ def cottage(kind):
             a.rect(x, 0, x + 0.28, 4.4, (74, 56, 44))
         a.rect(1.4, 2.35, 14.6, 2.6, (74, 56, 44))
         for x in (2.6, 9.3, 12.2):
-            a.window(x, 0.9, 1.4, 1.1, WHITE)
+            a.window(x, 0.9, 1.4, 1.1, WHITE, lit and x != 9.3)
         for x in (2.6, 6.2, 9.3, 12.2):
-            a.window(x, 2.9, 1.2, 0.9, WHITE)
+            a.window(x, 2.9, 1.2, 0.9, WHITE, lit and x in (6.2, 12.2))
         a.door(6.2, 0, 1.2, 2.2, (60, 92, 74))
         a.fade(1.4, 3.0, 14.6, 4.4, 0.45, 0.0)
         a.roof([(0.5, 3.9), (15.5, 3.9), (13.6, 8.3), (2.4, 8.3)], (172, 142, 92), 9, 2)
         a.rect(2.2, 8.1, 13.8, 8.5, (172, 142, 92), 0.80)
         a.stones(11.2, 7.6, 12.5, 9.5, BRICK, 3, 0.4, 0.2)
+        if lit:
+            a.lamp(5.7, 2.2, 0.15)
         return a.done(13, 0.16)
     a = Art(13, 11, 26)
     a.stones(1, 0, 12, 5.8, BRICK, 4, 0.36, 0.18)
     for x in (2.1, 8.9):
-        a.window(x, 0.9, 1.7, 1.6, WHITE)
+        a.window(x, 0.9, 1.7, 1.6, WHITE, lit)
     for x in (2.1, 5.6, 8.9):
-        a.window(x, 3.6, 1.6, 1.4, WHITE)
+        a.window(x, 3.6, 1.6, 1.4, WHITE, lit and x > 8)
     a.door(5.6, 0, 1.4, 2.4, (40, 62, 104))
     a.rect(5.1, 2.6, 7.5, 2.85, WHITE)
     a.fade(1, 4.8, 12, 5.8, 0.40, 0.0)
@@ -677,7 +715,7 @@ def cottage(kind):
     return a.done(15, 0.12)
 
 
-def marquee():
+def marquee(lit):
     a = Art(15, 7.4, 26)
     n = 15
     for i in range(n):
@@ -692,7 +730,10 @@ def marquee():
     for x in (3.7, 11.3):
         a.line(x, 5.3, x, 7.3, 0.08, (220, 220, 214))
         a.poly([(x, 7.2), (x + 1.3, 6.9), (x, 6.5)], (255, 122, 89) if x < 5 else (27, 87, 230))
-    return a.done(17, 0.05)
+    if lit:                                                   # glowing like a lantern
+        a.fade(0.7, 0, 14.3, 5.4, 0.10, 0.34, (255, 190, 100))
+        a.wash(0.7, 0, 14.3, 5.4, 0.45, 0.95)
+    return a.done(17, 0.05, dim=NEAR)
 
 
 def fence():
@@ -717,16 +758,19 @@ def sightscreen():
     return a.done(21, 0.03)
 
 
-def scorehut():
+def scorehut(lit):
     a = Art(12, 9, 24)
     a.boards(0.6, 0, 11.4, 6.9, GREENP, 0.28)
     a.rect(1.0, 1.5, 11.0, 6.5, WHITE)
     a.rect(1.2, 1.7, 10.8, 6.3, (22, 26, 26))
     a.roof([(0.1, 6.8), (11.9, 6.8), (10.8, 8.7), (1.2, 8.7)], TERRA, 7, 9)
-    return a.done(23, 0.06)
+    if lit:
+        for x in (2.5, 6, 9.5):
+            a.lamp(x, 6.72, 0.18)
+    return a.done(23, 0.06, dim=NEAR)
 
 
-def bunting():
+def bunting(lit):
     a = Art(12, 1.5, 26)
     cols = [(255, 122, 89), (215, 255, 103), (27, 87, 230), (246, 248, 238), (255, 201, 60)]
     n = 16
@@ -735,25 +779,31 @@ def bunting():
         sag = lambda x: 1.42 - 0.62 * (1 - ((x - 6) / 6) ** 2)
         a.line(x0, sag(x0), x1, sag(x1), 0.045, (240, 240, 232))
         a.poly([(x0 + 0.08, sag(x0) - 0.02), (x1 - 0.08, sag(x1) - 0.02), ((x0 + x1) / 2, sag((x0 + x1) / 2) - 0.72)], cols[i % 5], 1.0 if i % 2 else 0.9)
-    return a.done(25, 0.03)
+        if lit:                                               # a bulb between the flags
+            a.lamp(x0 if i else 0.09, sag(x0) - 0.04, 0.085)
+    return a.done(25, 0.03, dim=NEAR)
 
 
-def village():
-    s = Sheet("village")
-    s.put("pavilion", pavilion(), 25, 11.4)
-    s.put("church", church(), 27, 34)
-    s.put("windmill", windmill(), 20, 22)
-    s.put("marquee", marquee(), 15, 7.4)
+def village(lit=False):
+    s = Sheet("village_lit" if lit else "village")
+    s.put("pavilion", pavilion(lit), 25, 11.4)
+    s.put("church", church(lit), 27, 34)
+    s.put("windmill", windmill(lit), 20, 22)
+    s.put("marquee", marquee(lit), 15, 7.4)
     s.shelf()
-    s.put("barn", barn(), 26, 11)
-    s.put("cottage0", cottage(0), 16, 9.6)
-    s.put("cottage1", cottage(1), 13, 11)
-    s.put("scorehut", scorehut(), 12, 9)
+    s.put("barn", barn(lit), 26, 11)
+    s.put("cottage0", cottage(0, lit), 16, 9.6)
+    s.put("cottage1", cottage(1, lit), 13, 11)
+    s.put("scorehut", scorehut(lit), 12, 9)
     s.put("sightscreen", sightscreen(), 13, 6.6)
     s.shelf()
     s.put("fence", fence(), 4, 1.06)
-    s.put("bunting", bunting(), 12, 1.5)
+    s.put("bunting", bunting(lit), 12, 1.5)
     s.save()
+
+
+def village_lit():
+    village(True)
 
 
 def terraces(lit):
@@ -894,7 +944,7 @@ def warehouses(lit):
     return a.done(41, 0.12)
 
 
-def boat(seed):
+def boat(seed, lit):
     a = Art(11, 14, 14)
     sail = [(244, 240, 226), (206, 74, 58)][seed]
     a.poly([(1.0, 1.6), (10.4, 1.6), (9.4, 0), (2.0, 0)], [(36, 62, 104), (240, 238, 230)][seed])
@@ -902,6 +952,10 @@ def boat(seed):
     a.line(5.4, 1.6, 5.4, 13.6, 0.14, (120, 92, 66))
     a.poly([(5.6, 2.5), (9.8, 2.7), (5.6, 13.0)], sail)
     a.poly([(5.2, 2.6), (1.4, 2.4), (5.2, 11.6)], sail, 0.90)
+    if lit:                                                   # riding lights
+        a.lamp(5.4, 13.6, 0.24)
+        a.lamp(9.4, 2.2, 0.20)
+        a.wash(1.4, 1.6, 9.8, 6.0, 0.0, 0.34)
     return a.done(43 + seed, 0.06)
 
 
@@ -938,8 +992,8 @@ def town(lit=False):
     s.put("clocktower", clocktower(lit), 12, 36)
     s.shelf()
     s.put("warehouses", warehouses(lit), 64, 15)
-    s.put("boat0", boat(0), 11, 14)
-    s.put("boat1", boat(1), 11, 14)
+    s.put("boat0", boat(0, lit), 11, 14)
+    s.put("boat1", boat(1, lit), 11, 14)
     s.save()
 
 
@@ -947,7 +1001,7 @@ def town_lit():
     town(True)
 
 
-def skyline(lit):
+def skyline(lit, day=False):
     """Towers on the horizon, 300 m of them, that repeat."""
     W, H = 2048, 330
     rng = np.random.default_rng(77)
@@ -965,7 +1019,9 @@ def skyline(lit):
             base = np.array([104, 124, 146.0]) if glass else np.array([150, 142, 134.0]) * rng.uniform(0.85, 1.1)
             if lit:
                 base = base * 0.24 + np.array([8, 12, 26])
-            hz = np.array([56, 60, 92.0]) if lit else np.array([226, 190, 160.0])
+            if day:
+                base = np.array([92, 128, 164.0]) if glass else np.array([176, 172, 164.0]) * rng.uniform(0.85, 1.1)
+            hz = np.array([56, 60, 92.0]) if lit else np.array([188, 208, 226.0]) if day else np.array([226, 190, 160.0])
             b = np.zeros((h, w, 4))
             b[..., 3] = 255
             side = max(3, int(w * 0.28))
@@ -978,7 +1034,7 @@ def skyline(lit):
                     if lit:
                         c = np.array([255, 214, 140.0]) * rng.uniform(0.55, 1.0) if on < 0.36 else np.array([200, 226, 255.0]) * 0.8 if on < 0.42 else base * 0.7
                     else:
-                        c = base * (0.80 if on < 0.6 else 0.66) + (np.array([255, 196, 120.0]) * 0.55 if on > 0.90 and xx < w - side else 0)
+                        c = base * (0.80 if on < 0.6 else 0.66) + ((np.array([90, 100, 106.0]) if day else np.array([255, 196, 120.0]) * 0.55) if on > 0.90 and xx < w - side else 0)
                     b[yy:yy + ch - 3, xx:xx + cw - 2, :3] = c
             top = rng.integers(4)
             b[:2, :, :3] = base * 1.25
@@ -1058,9 +1114,9 @@ def fort(lit):
     return a.done(49, 0.10)
 
 
-def city(lit=False):
-    s = Sheet("city_lit" if lit else "city")
-    s.strip("skyline", skyline(lit), 300, 48)
+def city(lit=False, day=False):
+    s = Sheet("city_lit" if lit else "city_day" if day else "city")
+    s.strip("skyline", skyline(lit, day), 300, 48)
     s.put("bridge", bridge(lit), 190, 52)
     s.shelf()
     s.put("fort", fort(lit), 150, 27)
@@ -1069,6 +1125,10 @@ def city(lit=False):
 
 def city_lit():
     city(True)
+
+
+def city_day():
+    city(False, True)
 
 
 # ------------------------------------------------------------------ a village outfield
@@ -1116,7 +1176,7 @@ def main(only):
             f()
 
 
-ALL = [trees, ground_green, village, town, town_lit, city, city_lit, sky_day, sky_evening, sky_night]
+ALL = [trees, ground_green, village, village_lit, town, town_lit, city, city_day, city_lit, sky_day, sky_evening, sky_night]
 
 if __name__ == "__main__":
     main(sys.argv[1:])

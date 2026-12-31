@@ -4,6 +4,7 @@ import com.example.boundary.game.Batter;
 import com.example.boundary.game.Delivery;
 import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
+import com.example.boundary.game.Place;
 import com.example.boundary.game.Swing;
 
 import java.util.LinkedHashMap;
@@ -69,6 +70,12 @@ public final class PhoneLink {
                 m.setOvers(Integer.parseInt(val));
             } else if (key.equals("level")) {
                 m.setDifficulty(Integer.parseInt(val));
+            } else if (key.equals("ground")) {
+                m.setGround(Integer.parseInt(val));
+            } else if (key.equals("light")) {
+                m.setLight(Integer.parseInt(val));
+            } else if (key.equals("pitch")) {
+                m.setPitch(Integer.parseInt(val));
             } else if (key.equals("mode")) {
                 m.setLevels(val.equals("levels"));
             } else if (key.equals("stage")) {
@@ -107,6 +114,17 @@ public final class PhoneLink {
         k.put("left", String.valueOf(m.ballsLeft()));
         k.put("set_mode", m.levels() ? "levels" : "quick");
         k.put("set_overs", String.valueOf(m.quickOvers()));
+        if (p == Match.Phase.LOBBY) {
+            Place here = m.place();
+            k.put("place", here.home.number + "_" + here.light);          // names the picture that the phone shows
+            Level at = Level.get(m.quickGround());
+            k.put("set_ground", String.valueOf(m.quickGround()));
+            k.put("set_light", String.valueOf(m.quickLight()));
+            k.put("set_pitch", String.valueOf(m.quickPitch()));
+            k.put("stadium", at.ground);
+            k.put("side", at.rival);
+            k.put("plays", Place.PLAYS[m.quickPitch()]);
+        }
         k.put("set_level", String.valueOf(m.difficulty()));
         k.put("set_run", m.autoRun() ? "auto" : "manual");
         k.put("set_assist", m.assist() ? "1" : "0");

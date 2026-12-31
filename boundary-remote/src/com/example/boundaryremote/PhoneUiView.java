@@ -18,7 +18,9 @@ import android.view.View;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Every screen of the phone app, drawn on a 390-wide canvas. While batting your eyes are on
@@ -38,6 +40,9 @@ public class PhoneUiView extends View {
     private final Path path = new Path();
     private Typeface reg, med, semi, bold;
     private Bitmap home, stance, bat;
+    /** Pictures of stadiums and pitches: only the last few looked at are kept. */
+    private final Map<String, Bitmap> photos = new LinkedHashMap<String, Bitmap>(16, 0.75f, true);
+    private final Context context;
     private float s = 1f, ox, H = 844f;
 
     /** Something that can be touched: what it does and where it is. */
@@ -67,6 +72,7 @@ public class PhoneUiView extends View {
 
     public PhoneUiView(Context c, Brain brain) {
         super(c);
+        context = c;
         b = brain;
         try {
             reg = Typeface.createFromAsset(c.getAssets(), "fonts/Inter-Regular.ttf");
@@ -95,6 +101,16 @@ public class PhoneUiView extends View {
         } catch (IOException e) {
             return null;
         }
+    }
+
+    private Bitmap photo(String name) {
+        if (!photos.containsKey(name)) {
+            photos.put(name, load(context, "img/" + name + ".jpg"));
+            if (photos.size() > 10) {
+                photos.remove(photos.keySet().iterator().next());        // the one not seen for longest
+            }
+        }
+        return photos.get(name);
     }
 
     // =====================================================================
@@ -265,6 +281,22 @@ public class PhoneUiView extends View {
             c.drawRect(x0, H - bottom, x0 + w, H, p);
         }
         p.setShader(null);
+    }
+
+    /** Begins a rounded frame with a picture in it; whatever is drawn until c.restore() stays inside. */
+    private void frame(Canvas c, Bitmap im, float x, float y, float w, float h, float rad) {
+        c.save();
+        path.reset();
+        r.set(x, y, x + w, y + h);
+        path.addRoundRect(r, rad, rad, Path.Direction.CW);
+        c.clipPath(path);
+        if (im == null) {
+            box(c, x, y, w, h, 0, PANEL);
+            return;
+        }
+        float k = Math.max(w / im.getWidth(), h / im.getHeight()), iw = w / k, ih = h / k;
+        src.set((int) ((im.getWidth() - iw) / 2), (int) ((im.getHeight() - ih) / 2), (int) ((im.getWidth() + iw) / 2), (int) ((im.getHeight() + ih) / 2));
+        c.drawBitmap(im, src, r, img);
     }
 
     private void fill(Canvas c, int col, float y0, float y1) {
@@ -534,28 +566,31 @@ public class PhoneUiView extends View {
         backdrop(c, home, 0.70f, 0, 0);
         boolean two = b.get("players").equals("2");
         boolean older = b.get("set_mode").isEmpty();              // a TV app from before there were levels
-        boolean levels = b.get("set_mode").equals("levels");
+        boolean levels = b.get("set_mode").equals("levels"), quick = !levels && !b.get("set_ground").isEmpty();
         badge(c, M, 44);
         text(c, "Player " + b.player(), M + 56, 65, semi, 17, WILLOW);
         String tv = b.tvName();
         float ts = fit(tv, med, 15, 170);
         text(c, tv, W - M - width(tv, med, ts), 65, med, ts, LIME);
         // whatever height is left over is shared out between the blocks
-        float spare = Math.max(0, H - 700), gap = 12 + spare * 0.07f, y = 100 + spare * 0.10f;
-        if (spare > 70 || !levels) {
-            text(c, levels ? "Win to move up" : "Chase the target", M, y + 6, bold, 30, WILLOW);
+        float spare = Math.max(0, H - 700), gap = quick ? 11 + spare * 0.03f : 12 + spare * 0.07f, y = 100 + spare * (quick ? 0.06f : 0.10f);
+        if (spare > 70 || !levels && !quick) {
+            text(c, levels ? "Win to move up" : quick ? "Choose your match" : "Chase the target", M, y + 6, bold, 30, WILLOW);
             y += 32;
         }
         String sub = !b.hasMotion() ? "This phone can't sense movement. Bat with the TV remote and call the runs here."
-                : two ? "Two players, batting together as partners." : "Playing alone. A friend can join with the same code.";
+                : two ? "Two players, batting together as partners." : "A friend can join with the same code.";
         y = para(c, sub, M, y, W - 2 * M, med, 14.5f, 19, MUTED, false) - 12 + gap * 0.5f;
         if (!older) {
-            choice(c, "mode", new String[]{"levels", "quick"}, new String[]{"Levels", "Quick match"}, y);
+            choice(c, "mode", new String[]{"levels", "quick"}, new String[]{"Levels", "Quick match"}, M, y, W - 2 * M);
             y += 44 + gap;
         }
         if (levels) {
             y = grid(c, y) + gap;
             y = level(c, y) + gap;
+        } else if (quick) {
+            float rest = 64 + 78 + 64 + 58 + 60 + 6 * gap + 46;            // everything below the picture
+            y = place(c, y, gap, Math.max(84, Math.min(176, H - y - rest))) + gap;
         } else {
             seg(c, "Overs", "overs", new String[]{"2", "5", "10"}, new String[]{"2", "5", "10"}, y);
             seg(c, "Bowling", "level", new String[]{"0", "1", "2"}, new String[]{"Easy", "Medium", "Hard"}, y + 76);
@@ -566,7 +601,7 @@ public class PhoneUiView extends View {
         flip(c, "assist", "Timing help", new String[]{"1", "0"}, new String[]{"On", "Off"}, M + w + 8, y, w);
         flip(c, "hand", "You bat", new String[]{"R", "L"}, new String[]{"Right-handed", "Left-handed"}, M + 2 * (w + 8), y, w);
         y += 58 + gap;
-        float by = Math.min(H - 60 - 58, y + (levels ? 0 : 20 + spare * 0.2f));
+        float by = Math.min(H - 60 - 58, y + (levels || quick ? 0 : 20 + spare * 0.2f));
         button(c, "start", levels ? "PLAY LEVEL " + b.get("stage") : "START THE CHASE", M, by, W - 2 * M, 60, LIME, INK);
         if (b.hasMotion()) {
             link(c, "reaim", "Set up the bat again", W * 0.29f, H - 20);
@@ -574,6 +609,68 @@ public class PhoneUiView extends View {
         } else {
             link(c, "other", "Change TV", W / 2, H - 20);
         }
+    }
+
+    /** Where, when, on what and for how long a quick match is played. */
+    private float place(Canvas c, float y, float gap, float tall) {
+        float w = W - 2 * M, left = (w - 10) * 0.42f;
+        int n = Math.max(1, (int) num(b.get("set_ground"))), all = 12;
+        frame(c, photo("g" + n + "_" + b.get("set_light")), M, y, w, tall, 18);
+        p.setShader(new LinearGradient(0, y + tall - 84, 0, y + tall, 0x00061614, 0xF0061614, Shader.TileMode.CLAMP));
+        p.setColor(0xFFFFFFFF);
+        c.drawRect(M, y + tall - 84, M + w, y + tall, p);
+        p.setShader(null);
+        c.restore();
+        outline(c, M, y, w, tall, 18, 1.5f, LINE);
+        String g = b.get("stadium");
+        mid(c, g, W / 2, y + tall - 31, bold, fit(g, bold, 21, w - 40), WILLOW);
+        mid(c, "Stadium " + n + " of " + all + ", home of the " + name(b.get("side")), W / 2, y + tall - 12, med, 13.5f, WILLOW);
+        arrow(c, "set:ground:" + (n == 1 ? all : n - 1), M, y, tall, -1);
+        arrow(c, "set:ground:" + (n == all ? 1 : n + 1), W - M - 76, y, tall, 1);
+        y += tall + gap;
+        seg(c, "Time of day", "light", new String[]{"0", "1", "2", "3"}, new String[]{"Day", "Evening", "Dusk", "Night"}, y);
+        y += 64 + gap;
+        text(c, "Pitch", M, y + 12, semi, 14.5f, MUTED);
+        String plays = b.get("plays");
+        text(c, plays, W - M - width(plays, med, 13.5f), y + 12, med, 13.5f, AMBER);
+        String[] kinds = {"True", "Green", "Dry", "Hard"};
+        float each = (w - 24) / 4;
+        for (int i = 0; i < 4; i++) {
+            float x = M + i * (each + 8);
+            boolean on = b.get("set_pitch").equals(String.valueOf(i));
+            frame(c, photo("pitch" + i), x, y + 20, each, 58, 14);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(on ? LIME : pressed("set:pitch:" + i) ? 0xFF2F6A5E : 0xE6061614);
+            c.drawRect(x, y + 53, x + each, y + 78, p);
+            c.restore();
+            outline(c, x, y + 20, each, 58, 14, on ? 3f : 1.5f, on ? LIME : LINE);
+            mid(c, kinds[i], x + each / 2, y + 71, on ? bold : semi, 15.5f, on ? INK : WILLOW);
+            hit("set:pitch:" + i, x - 4, y + 16, each + 8, 66, ON_UP);
+        }
+        y += 78 + gap;
+        text(c, "Overs", M, y + 12, semi, 14.5f, MUTED);
+        choice(c, "overs", new String[]{"2", "5", "10"}, new String[]{"2", "5", "10"}, M, y + 20, left);
+        text(c, "Bowling", M + left + 10, y + 12, semi, 14.5f, MUTED);
+        choice(c, "level", new String[]{"0", "1", "2"}, new String[]{"Easy", "Medium", "Hard"}, M + left + 10, y + 20, w - left - 10);
+        return y + 64;
+    }
+
+    private void arrow(Canvas c, String act, float x, float y, float h, int way) {
+        float cx = x + (way < 0 ? 28 : 48), cy = y + (h - 40) / 2 + 4;
+        dot(c, cx, cy, 19, pressed(act) ? 0xFF2F6A5E : 0xC8061614);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(3.5f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(LIME);
+        path.reset();
+        path.moveTo(cx - way * 3.5f, cy - 8);
+        path.lineTo(cx + way * 4.5f, cy);
+        path.lineTo(cx - way * 3.5f, cy + 8);
+        c.drawPath(path, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        hit(act, x, y, 76, h, ON_UP);
     }
 
     /** All the levels: stars for those won, a lock on those still to be opened. */
@@ -602,7 +699,18 @@ public class PhoneUiView extends View {
     /** What the chosen level asks for. */
     private float level(Canvas c, float y) {
         float w = W - 2 * M;
-        box(c, M, y, w, 140, 18, PANEL);
+        String at = b.get("place");
+        if (at.isEmpty()) {                                       // a TV app that sends no picture
+            box(c, M, y, w, 140, 18, PANEL);
+        } else {
+            frame(c, photo("g" + at), M, y, w, 140, 18);
+            p.setShader(new LinearGradient(M, 0, M + w, 0, new int[]{0xEB061614, 0xD2061614, 0x5A061614}, new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            p.setColor(0xFFFFFFFF);
+            c.drawRect(M, y, M + w, y + 140, p);
+            p.setShader(null);
+            c.restore();
+            outline(c, M, y, w, 140, 18, 1.5f, LINE);
+        }
         String g = b.get("ground");
         text(c, g, M + 18, y + 33, bold, fit(g, bold, 23, w - 36), WILLOW);
         text(c, "Against the " + name(b.get("rival")), M + 18, y + 54, med, 14.5f, MUTED);
@@ -664,11 +772,14 @@ public class PhoneUiView extends View {
 
     private void seg(Canvas c, String label, String key, String[] vals, String[] names, float y) {
         text(c, label, M, y + 12, semi, 14.5f, MUTED);
-        choice(c, key, vals, names, y + 20);
+        choice(c, key, vals, names, M, y + 20, W - 2 * M);
     }
 
-    private void choice(Canvas c, String key, String[] vals, String[] names, float yy) {
-        float x = M, w = W - 2 * M, h = 44, each = w / vals.length;
+    private void choice(Canvas c, String key, String[] vals, String[] names, float x, float yy, float w) {
+        float h = 44, each = w / vals.length, size = 16.5f;
+        for (String n : names) {
+            size = Math.min(size, fit(n, bold, 16.5f, each - 12));
+        }
         box(c, x, yy, w, h, 14, PANEL);
         String now = b.get("set_" + key);
         for (int i = 0; i < vals.length; i++) {
@@ -676,7 +787,7 @@ public class PhoneUiView extends View {
             if (on) {
                 box(c, x + each * i + 3, yy + 3, each - 6, h - 6, 11, LIME);
             }
-            mid(c, names[i], x + each * (i + 0.5f), yy + h / 2 + 6, on ? bold : semi, 16.5f, on ? INK : WILLOW);
+            mid(c, names[i], x + each * (i + 0.5f), yy + h / 2 + 6, on ? bold : semi, size, on ? INK : WILLOW);
             hit("set:" + key + ":" + vals[i], x + each * i, yy - 2, each, h + 4, ON_UP);
         }
     }

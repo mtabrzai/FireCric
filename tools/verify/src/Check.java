@@ -1,7 +1,7 @@
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Keeps score of what was checked, per requirement (R1..R11). */
+/** Keeps score of what was checked, per requirement (R1..R12). */
 public class Check {
     private static final Map<String, int[]> SCORE = new LinkedHashMap<String, int[]>();
     private static int bad;

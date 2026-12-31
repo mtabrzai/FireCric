@@ -5,7 +5,7 @@ description: Checks FireCric against its requirements several times over and rep
 
 # Verify FireCric
 
-The aim is to find what is wrong, not to confirm that it is right. The requirements, R1 to R11, are in
+The aim is to find what is wrong, not to confirm that it is right. The requirements, R1 to R12, are in
 `requirement.md`.
 
 ## 1. Run every check, several rounds

@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import com.example.boundary.HudView;
 import com.example.boundary.PhoneLink;
 import com.example.boundary.game.Match;
+import com.example.boundary.game.Place;
 import com.example.boundary.game.Swing;
 import com.example.boundary.scene.RemoteBat;
 import com.example.boundary.scene.Scene;
@@ -41,6 +42,7 @@ import java.util.Random;
  *   Film scan first last [skip]               what happens in each seed, and how long it lasts
  *   Film shoot seed balls events [skip]       raw 1620x720 RGB frames on standard output, 30 a second
  *   Film levels events                        level 1 from the menu to its stars, then a ball on every other
+ *   Film places events                        choosing stadium, time and pitch, then a ball at eight of them
  *
  * balls: stop after so many, 0 = play to the end. skip: balls to leave out, such as 3,4.
  */
@@ -146,7 +148,7 @@ public class Film {
     }
 
     private double practice = 2400;
-    private boolean started;
+    private boolean started, waits;
 
     /** A practice swing in the menu, then the match. */
     List<Match.Ev> advance() {
@@ -154,7 +156,7 @@ public class Film {
             person.body.plan(t + 900, -60, 12, false, 12);
             practice = -1;
         }
-        if (!started && t > 5600) {
+        if (!started && t > 5600 && !waits) {
             m.start();
             started = true;
         }
@@ -290,8 +292,7 @@ public class Film {
         int uw = 170, uh = 368;
         ui.harnessLayout(uw * 2, uh * 2);
         Font big = font("Bold", 20), small = font("Medium", 15);
-        com.example.boundary.game.Level at = m.level();
-        ev.printf(java.util.Locale.US, "%.3f 100 %d%n", film, at == null ? 32 : at.venue * 10 + at.light);
+        int here = -1;
         byte[] raw = new byte[(W + P) * H * 3];
         int i = 0, tail = 0;
         while (true) {
@@ -300,6 +301,12 @@ public class Film {
             if (say == 2) {
                 return;
             }
+            Place at = m.place();
+            if (at.home.venue * 10 + at.light != here) {
+                here = at.home.venue * 10 + at.light;
+                ev.printf(java.util.Locale.US, "%.3f 100 %d%n", film, here);
+            }
+            scene.settle();
             boolean dull = say < 1 || cut == null && dull(skip);
             List<Match.Ev> es = advance();
             for (Match.Ev e : es) {
@@ -334,10 +341,11 @@ public class Film {
             g.drawImage(s, 0, 0, null);
             g.drawImage(hb.img, 0, 0, null);
             if (caption != null) {
-                g.setColor(new Color(0xD7FF67));
-                g.fillRoundRect(820 - 215, 30, 430, 54, 54, 54);            // between the score and the field map
-                g.setColor(new Color(0x061614));
                 g.setFont(big);
+                int wide = Math.max(300, g.getFontMetrics().stringWidth(caption) + 56);
+                g.setColor(new Color(0xD7FF67));
+                g.fillRoundRect(820 - wide / 2, 30, wide, 54, 54, 54);      // between the score and the field map
+                g.setColor(new Color(0x061614));
                 g.drawString(caption, 820 - g.getFontMetrics().stringWidth(caption) / 2, 64);
             }
             g.setColor(new Color(0x0C2723));
@@ -452,7 +460,73 @@ public class Film {
         close();
     }
 
+    // ------------------------------------------------------------- the choices
+    static Film place(int ground, int light, int pitch, long seed) {
+        Film f = new Film(seed);
+        f.m.setLevels(false);
+        f.m.setOvers(5);
+        f.m.setDifficulty(1);
+        f.m.setGround(ground);
+        f.m.setLight(light);
+        f.m.setPitch(pitch);
+        return f;
+    }
+
+    static void places(String events) throws Exception {
+        open(events);
+        // the menu: one change after another, as if tapped on the phone
+        final int[][] tap = {{1200, 5, 2, 0}, {2500, 5, 3, 0}, {3800, 5, 0, 0}, {5100, 8, 0, 0}, {6400, 8, 1, 0}, {7700, 8, 1, 2}, {8800, 8, 1, 1}, {10100, 1, 1, 1}, {11400, 1, 3, 1}, {12700, 12, 3, 1}, {14000, 12, 3, 3}};
+        Film menu = place(10, 2, 0, 4);
+        menu.practice = -1;
+        menu.waits = true;
+        menu.shoot(0, ",,", new Cut() {
+            @Override
+            public int show(Film f) {
+                double at = f.t - 1000;
+                for (int[] s : tap) {
+                    if (at >= s[0]) {
+                        f.m.setGround(s[1]);
+                        f.m.setLight(s[2]);
+                        f.m.setPitch(s[3]);
+                    }
+                }
+                return at > 15400 ? 2 : 1;
+            }
+        }, null);
+        // a ball at each of these: ground, light, pitch, runs
+        int[][] go = {{1, 3, 1, 4}, {5, 2, 2, 6}, {8, 0, 0, 4}, {7, 3, 3, 6}, {4, 1, 2, 4}, {10, 0, 1, 6}, {6, 3, 3, 4}, {12, 3, 2, 6}};
+        for (int[] q : go) {
+            long seed = 100;
+            for (; ; seed++) {
+                Film f = place(q[0], q[1], q[2], seed);
+                int guard = 0;
+                while (f.m.log().isEmpty() && guard++ < 90000) {
+                    f.advance();
+                }
+                if (f.m.log().get(0).equals(String.valueOf(q[3])) && !f.m.shot().edge) {
+                    break;
+                }
+            }
+            System.err.println("ground " + q[0] + " seed " + seed);
+            place(q[0], q[1], q[2], seed).shoot(0, ",,", new Cut() {
+                @Override
+                public int show(Film f) {
+                    Match.Phase p = f.m.phase();
+                    if (!f.started || p == Match.Phase.INTRO || p == Match.Phase.READY) {
+                        return -1;
+                    }
+                    return p == Match.Phase.RUNUP && f.m.releaseClock() < -0.8f ? 0 : p == Match.Phase.DEAD && f.m.phaseTime() > 1.4f ? 2 : 1;
+                }
+            }, com.example.boundary.game.Level.get(q[0]).ground + "  ·  " + Place.LIGHT[q[1]] + "  ·  " + com.example.boundary.game.Level.PITCH[q[2]]);
+        }
+        close();
+    }
+
     public static void main(String[] a) throws Exception {
+        if (a[0].equals("places")) {
+            places(a[1]);
+            System.exit(0);
+        }
         if (a[0].equals("scan")) {
             for (long s = Long.parseLong(a[1]); s <= Long.parseLong(a[2]); s++) {
                 System.out.println(s + ": " + script(s, "," + (a.length > 3 ? a[3] : "") + ","));

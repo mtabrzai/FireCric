@@ -300,9 +300,11 @@ public final class Brain implements SessionClient.Listener, BatTracker.Out {
             startAim();
         } else if (a.startsWith("set:")) {
             String[] p = a.split(":");
-            link.send("SET", p[1], p[2]);
-            st.put("set_" + p[1], p[2]);                         // show it at once
-            shell.buzz(BUZZ_TICK, 0.4f);
+            if (p.length == 3) {
+                link.send("SET", p[1], p[2]);
+                st.put("set_" + p[1], p[2]);                     // show it at once
+                shell.buzz(BUZZ_TICK, 0.4f);
+            }
         } else if (a.startsWith("stage:")) {
             link.send("SET", "stage", a.substring(6));
             shell.buzz(BUZZ_TICK, 0.4f);
