@@ -162,8 +162,7 @@ public class Person implements Brain.Shell {
         if (p == Match.Phase.DELIVERY && !decided && eyes.striker().slot == slot && swings) {
             decided = true;
             Delivery d = eyes.delivery();
-            float vis = eyes.difficulty() == 0 ? 1.34f : eyes.difficulty() == 1 ? 1.10f : 0.90f;
-            vis += d.spin ? 0.24f : 0f;
+            float vis = eyes.visibleTime();
             int hand = eyes.striker().left ? -1 : 1;
             double[] s = aim != null ? new double[]{aim[0], aim[1]} : stroke(d, hand);
             boolean cross = Math.abs(s[0]) > 70 && Math.abs(s[0]) < 150;

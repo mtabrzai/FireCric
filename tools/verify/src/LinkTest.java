@@ -88,6 +88,35 @@ public class LinkTest {
         });
         Check.that("R4", "auto or manual running can be chosen on the phone", set && tv.saves >= 3, "");
 
+        // ---- levels: seen and picked on the phone, closed ones refused by the TV
+        tv.m.loadLadder("320000000000:3");
+        p.brain.tap("set:mode:levels");
+        boolean shown = Tv.wait(2, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return tv.m.levels() && p.brain.get("ladder").equals("320000000000") && p.brain.get("stage").equals("3") && p.brain.get("ground").equals("ORCHARD END");
+            }
+        });
+        Check.that("R11", "the phone shows the levels, the stars won and the chosen level", shown, p.brain.get("stage") + " " + p.brain.get("ground") + ", " + p.brain.get("chase"));
+        p.brain.tap("stage:7");
+        Person.nap(400);
+        boolean shut = tv.m.level().number == 3;
+        p.brain.tap("stage:2");
+        boolean picked = Tv.wait(2, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return tv.m.level().number == 2 && p.brain.get("ground").equals("MILL MEADOW");
+            }
+        });
+        Check.that("R11", "a level is picked on the phone; one that is not open yet is refused", shut && picked, "level " + tv.m.level().number);
+        p.brain.tap("set:mode:quick");
+        Tv.wait(2, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return !tv.m.levels() && tv.m.overs() == 2;
+            }
+        });
+
         // ---- one player becomes two, and back, without restarting anything
         final Person q = new Person(tv.m, 1, seed + 77, "Bob");
         q.begin();

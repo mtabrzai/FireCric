@@ -114,6 +114,24 @@ public class Phones {
         Brain two = ready(2);
         state(two, "screen=LOBBY|" + set.replace("players=1", "players=2"));
         shot(two, "09_menu_two");
+        // what the TV adds when playing up through the levels
+        String lev = "|set_mode=levels|stage=4|ladder=232000000000|ground=STATION ROAD|rival=ENGINEMEN|chase=22 from 18 balls"
+                + "|goal1=Lose no more than 1 wicket|goal2=Hit 3 fours|tip=New: short balls. They rise to your chest. Swing across the line.";
+        state(b, "screen=LOBBY|" + set + lev);
+        shot(b, "08_levels");
+        state(two, "screen=LOBBY|" + set.replace("players=1", "players=2").replace("hand=R", "hand=L") + lev.replace("stage=4", "stage=2").replace("232000000000", "232311221312"));
+        shot(two, "09_levels_two");
+        state(b, "screen=LOBBY|" + set + "|set_mode=quick");
+        shot(b, "08_quick");
+        state(b, "screen=INTRO|" + set.replace("target=47", "target=22") + lev + "|detail=22 to win from 18 balls, 3 wickets in hand");
+        shot(b, "10_level");
+        String end = "screen=FINISHED|" + set.replace("score=24/1", "score=24/0").replace("target=47", "target=22") + lev;
+        state(b, end + "|headline=YOU WIN|detail=Won by 3 wickets with 1 ball to spare.|won=1|stars=110|onward=HARBOUR GROUND");
+        shot(b, "22_level_won");
+        state(b, end + "|headline=SO CLOSE|detail=Short by 4 runs.|won=0|stars=000|onward=");
+        shot(b, "22_level_lost");
+        state(b, end.replace("stage=4", "stage=12").replace("STATION ROAD", "GRAND FINAL") + "|headline=CHAMPIONS|detail=Won by 2 wickets with 3 balls to spare.|won=1|stars=111|onward=");
+        shot(b, "22_champions");
         state(b, "screen=INTRO|" + set + "|detail=47 to win from 30 balls, 5 wickets in hand");
         shot(b, "10_target");
         state(b, "screen=READY|" + set + "|stance=1");

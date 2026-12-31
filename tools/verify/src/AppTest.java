@@ -41,6 +41,7 @@ public class AppTest {
     static GLSurfaceView gl;
     static PhoneUiView ui;
     static Match m;
+    static com.example.boundary.scene.Scene scene;
     static Brain brain;
 
     static Object field(Object o, String n) throws Exception {
@@ -121,6 +122,7 @@ public class AppTest {
         hud = (HudView) root.harnessKids.get(1);
         hud.harnessLayout(1920, 1080);
         m = (Match) field(tv, "match");
+        scene = (com.example.boundary.scene.Scene) field(tv, "scene");
         boolean up = until(40, new Tv.Until() {
             @Override
             public boolean yes() {
@@ -190,19 +192,41 @@ public class AppTest {
         double[] e = LinkTest.follow(m, p, 0, 8);
         Check.that("R3", "the batter on TV mirrors the phone through the whole app", e[0] < 7, String.format("average %.1f deg off, %d samples", e[0], (int) e[2]));
 
-        // ---- choose settings and start, all by touch
-        touch("set:overs:2");
+        // ---- a new game begins on level 1, and only that one can be touched
+        Check.that("R11", "installed fresh, both apps show level 1 with the rest still closed", m.levels() && m.level().number == 1 && brain.get("ladder").equals("000000000000") && !touch("stage:2") && !touch("stage:12"), "");
+        touch("set:mode:quick");
+        touch("set:overs:10");
+        touch("set:level:2");
+        boolean quick = until(3, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return !m.levels() && m.overs() == 10 && m.difficulty() == 2 && brain.get("set_mode").equals("quick");
+            }
+        });
+        Check.that("R6", "a quick match can be set up by touch", quick, m.overs() + " overs, " + Match.BOWLING[m.difficulty()]);
+        touch("set:mode:levels");
         touch("set:run:manual");
-        touch("set:level:0");
-        Person.nap(400);
+        until(3, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return m.levels() && !m.autoRun() && brain.get("stage").equals("1");
+            }
+        });
         touch("start");
         boolean started = until(3, new Tv.Until() {
             @Override
             public boolean yes() {
-                return m.phase() == Match.Phase.INTRO && m.overs() == 2 && !m.autoRun();
+                return m.phase() == Match.Phase.INTRO && m.overs() == 2 && !m.autoRun() && m.level().number == 1;
             }
         });
         Check.that("R6", "settings and START work from the phone", started, "target " + m.target());
+        until(20, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return !scene.arriving() && m.phaseTime() > 1.5f;
+            }
+        });
+        picture("1_target");
 
         // ---- play it, pausing once from the TV remote and once by leaving each app
         boolean shotPlay = false, shotRun = false, shotDone = false, remotePause = false, tvLeft = false, phoneLeft = false;
@@ -218,7 +242,7 @@ public class AppTest {
             } else if (ph == Match.Phase.DEAD && !shotDone && m.phaseTime() > 1f && ("4".equals(m.lastSymbol()) || "6".equals(m.lastSymbol()) || "W".equals(m.lastSymbol()))) {
                 shotDone = true;
                 picture("4_result");
-            } else if (ph == Match.Phase.READY && m.balls() >= 2 && !remotePause) {
+            } else if (ph == Match.Phase.READY && !remotePause) {
                 remotePause = true;
                 tv.harnessKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
                 boolean on = m.isPaused();
@@ -237,7 +261,7 @@ public class AppTest {
                     }
                 });
                 Check.that("R10", "pause on the TV remote, resume on the phone", on && told && off, "");
-            } else if (ph == Match.Phase.READY && m.balls() >= 4 && !tvLeft) {
+            } else if (ph == Match.Phase.READY && m.balls() >= 1 && remotePause && !tvLeft) {
                 tvLeft = true;
                 tv.harnessPause(true);
                 Person.nap(1500);
@@ -246,7 +270,7 @@ public class AppTest {
                 Person.nap(500);
                 tv.harnessKey(KeyEvent.KEYCODE_DPAD_CENTER);
                 Check.that("R10", "leaving the TV app pauses the match; OK resumes it", held && !m.isPaused(), "");
-            } else if (ph == Match.Phase.READY && m.balls() >= 5 && !phoneLeft) {
+            } else if (ph == Match.Phase.READY && m.balls() >= 1 && tvLeft && !phoneLeft) {
                 phoneLeft = true;
                 phone.harnessPause(true);
                 boolean held = until(2, new Tv.Until() {
@@ -270,14 +294,74 @@ public class AppTest {
             Person.nap(15);
         }
         Check.that("R6", "a whole match plays through both apps", m.phase() == Match.Phase.FINISHED, m.runs() + "/" + m.wickets() + " chasing " + m.target() + ", " + m.headline());
-        Person.nap(1500);
+        int firstRuns = m.runs(), firstOvers = m.overRuns(0) + m.overRuns(1);
+        List<String> firstLog = m.log();
+        // the level has to be won to go on: whoever loses tries again
+        int tries = 1;
+        while (!m.won() && tries < 5) {
+            Person.nap(1500);
+            boolean closed = !touch("onward") && m.ladder().highest() == 1;
+            if (!closed) {
+                Check.that("R11", "a lost level does not open the next", false, "");
+                break;
+            }
+            touch("again");
+            tries++;
+            until(5, new Tv.Until() {
+                @Override
+                public boolean yes() {
+                    return m.phase() != Match.Phase.FINISHED;
+                }
+            });
+            until(240, new Tv.Until() {
+                @Override
+                public boolean yes() {
+                    return m.phase() == Match.Phase.FINISHED;
+                }
+            });
+        }
+        Person.nap(5600);
         picture("6_end");
+        String kept = prefs.getString("ladder", "");
+        Check.that("R11", "winning level 1 opens level 2, and the TV remembers it", m.won() && m.ladder().isOpen(2) && kept.equals(m.ladder().save()) && kept.endsWith(":2"), tries + (tries == 1 ? " match" : " matches") + ", saved " + kept);
+        Object before = field(field(scene, "look"), "number");
+        boolean offered = touch("onward");
+        boolean next = until(4, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return m.phase() == Match.Phase.INTRO && m.level().number == 2 && m.runs() == 0;
+            }
+        });
+        boolean moved = until(25, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                try {
+                    return !scene.arriving() && field(field(scene, "look"), "number").equals(2);
+                } catch (Exception x) {
+                    throw new RuntimeException(x);
+                }
+            }
+        });
+        Check.that("R11", "NEXT LEVEL on the phone starts level 2, at its own ground", offered && next && moved && before.equals(1), m.level() == null ? "" : m.level().ground + ", target " + m.target());
+        Person.nap(700);
+        picture("7_next");
+        tv.harnessKey(KeyEvent.KEYCODE_BACK);
+        Person.nap(300);
+        tv.harnessKey(KeyEvent.KEYCODE_BACK);
+        boolean menu = until(3, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return brain.screen() == Brain.MENU && brain.get("stage").equals("2") && !brain.get("ladder").startsWith("0");
+            }
+        });
+        picture("8_menu");
+        Check.that("R11", "back in the menu, both apps show level 1 won and level 2 open", menu && m.level().number == 2 && touch("stage:1") && !touch("stage:3"), brain.get("ladder"));
         Check.that("R1", "nothing crashed", gl.harnessCrash == null, gl.harnessFrames + " frames");
         Check.that("R1", "sound: crowd, bat and ball", SoundPool.HARNESS_PLAYED.containsKey("sfx/crowd.ogg") && (SoundPool.HARNESS_PLAYED.containsKey("sfx/bat_mid.ogg")
                 || SoundPool.HARNESS_PLAYED.containsKey("sfx/bat_big.ogg") || SoundPool.HARNESS_PLAYED.containsKey("sfx/bat_soft.ogg")), SoundPool.HARNESS_PLAYED.keySet() + "");
         Check.that("R3", "the phone vibrates with the game", vib.harnessBuzzes > 10, vib.harnessBuzzes + " buzzes");
         if (seed % 2 == 0) {
-            Check.that("R4", "tapping RUN on the phone's screen scores runs", p.brain.get("set_run").equals("manual") && m.overRuns(0) + m.overRuns(1) == m.runs(), m.log() + "");
+            Check.that("R4", "tapping RUN on the phone's screen scores runs", p.brain.get("set_run").equals("manual") && firstOvers == firstRuns, firstLog + "");
         }
 
         double[] f = LinkTest.follow(m, p, 0, 5);
@@ -303,6 +387,15 @@ public class AppTest {
         gl.harnessStop();
         Person.nap(200);
         tv.harnessStop();
+
+        // ---- the TV app closed and opened again: still on level 2
+        Context.harnessAssets = "boundary/assets";
+        com.example.boundary.MainActivity later = new com.example.boundary.MainActivity();
+        later.harnessStart();
+        Match n = (Match) field(later, "match");
+        Check.that("R11", "progress is still there after the TV app is closed and opened again", n.levels() && n.ladder().isOpen(2) && !n.ladder().isOpen(3) && n.ladder().save().equals(prefs.getString("ladder", "")), n.ladder().save());
+        ((GLSurfaceView) ((FrameLayout) later.harnessContent).harnessKids.get(0)).harnessStop();
+        later.harnessStop();
         Check.done("apps seed " + seed);
     }
 }

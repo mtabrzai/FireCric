@@ -65,6 +65,15 @@ public class Shots {
         return i;
     }
 
+    /** Plays the level given as -Dladder=321000000000:4 (stars so far, and the level), or a quick match. */
+    static void level(Match m) {
+        String s = System.getProperty("ladder");
+        if (s != null) {
+            m.loadLadder(s);
+            m.setLevels(true);
+        }
+    }
+
     static Bot bot(Match m, long seed) {
         if (seed >= 1000) {                 // manual running
             m.setAutoRun(false);
