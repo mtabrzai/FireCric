@@ -17,7 +17,13 @@ public final class Match {
     /** Things worth a sound, a buzz or a graphic. */
     public static final int EV_RUNUP = 1, EV_RELEASE = 2, EV_BOUNCE = 3, EV_BAT = 4, EV_EDGE = 5, EV_BLOCK = 6, EV_BEATEN = 7,
             EV_STUMPS = 8, EV_CATCH = 9, EV_DROP = 10, EV_THROW = 11, EV_GATHER = 12, EV_RUN = 13, EV_FOUR = 14, EV_SIX = 15,
-            EV_WICKET = 16, EV_OVER = 17, EV_START = 18, EV_WIN = 19, EV_LOSE = 20, EV_RUN_CALL = 21, EV_NEAR_MISS = 22;
+            EV_WICKET = 16, EV_OVER = 17, EV_START = 18, EV_WIN = 19, EV_LOSE = 20, EV_RUN_CALL = 21, EV_NEAR_MISS = 22,
+            EV_STAR = 23;
+
+    /** After a win the celebration has the screen to itself for this long. */
+    private static final float PARTY = 2.8f;
+    /** When each star lands on the result page, seconds after it appears. */
+    public static final float[] STAR_AT = {0.7f, 1.3f, 1.9f};
 
     public static final class Ev {
         public final int type;
@@ -33,9 +39,12 @@ public final class Match {
 
     // ------------------------------------------------------------- settings
     public static final int[] OVER_CHOICES = {2, 5, 10};
-    public static final String[] LEVELS = {"EASY", "MEDIUM", "HARD"};
-    private int overs = 5;
+    public static final String[] BOWLING = {"EASY", "MEDIUM", "HARD"};
+    /** Playing up through the levels, or a quick match with these two settings. */
+    private boolean levels;
+    private int quickOvers = 5;
     private int difficulty = 1;
+    private final Ladder ladder = new Ladder();
     private boolean autoRun = true;
     private boolean assist = true;
     private int players = 1;
@@ -44,6 +53,11 @@ public final class Match {
     private final boolean[] phone = new boolean[2];
 
     // ------------------------------------------------------------- the chase
+    private Level level;            // null in a quick match
+    private int overs = 5;
+    private float skill = 1f;
+    private final boolean[] stars = new boolean[3];
+    private boolean opened;         // this win opened a new level
     private Phase phase = Phase.LOBBY;
     private float phaseT;
     private boolean paused;
@@ -51,6 +65,8 @@ public final class Match {
     private final List<Batter> order = new ArrayList<Batter>();
     private Batter striker, nonStriker;
     private final List<String> log = new ArrayList<String>();
+    /** Runs from each ball in the log; a run-out can still have added some. */
+    private final List<Integer> gained = new ArrayList<Integer>();
     /** Every scoring shot: {direction deg, x, z, runs}. */
     private final List<float[]> wagon = new ArrayList<float[]>();
     private int longest, fours, sixes, dots, runOuts;
@@ -109,7 +125,9 @@ public final class Match {
 
     private static final String[] NAMES = {"ARJUN", "ZAYN", "LEO", "KABIR", "NOAH", "OMAR", "FINN", "RAVI", "THEO", "DEV", "MILO"};
     private static final int[] NUMBERS = {18, 7, 45, 10, 33, 63, 99, 8, 24, 11, 3};
-    private static final String[] BOWLERS = {"BLAKE", "SAMI", "JONAH", "TITUS", "MARCO"};
+    /** Five bowlers for each side they meet: pace, spin, swing, bounce, death. */
+    private static final String[] BOWLERS = {"BLAKE", "SAMI", "JONAH", "TITUS", "MARCO", "OTTO", "IMRAN", "EWAN", "GILES", "TOBY",
+            "HUGO", "FARID", "CALEB", "BRUNO", "NIALL", "PERCY", "ANAND", "JASPER", "KOFI", "ROWAN", "DEXTER", "YUSUF", "LUCIAN", "SILAS", "VIKTOR"};
     private static final int[] BOWLER_NO = {27, 12, 41, 5, 93};
 
     public Match() {
@@ -126,6 +144,7 @@ public final class Match {
         team[1].keeper = true;
         team[1].pos = "KEEPER";
         buildOrder();
+        arrange();
         prepareBall();
         phase = Phase.LOBBY;
     }
@@ -133,16 +152,62 @@ public final class Match {
     // =====================================================================
     // Settings and lifecycle
     // =====================================================================
+    /** Overs of a quick match. */
     public synchronized void setOvers(int n) {
         if (phase == Phase.LOBBY || phase == Phase.FINISHED) {
-            overs = n <= 2 ? 2 : n >= 10 ? 10 : 5;
+            quickOvers = n <= 2 ? 2 : n >= 10 ? 10 : 5;
+            preview();
         }
     }
 
+    /** Bowling of a quick match: 0 easy, 1 medium, 2 hard. */
     public synchronized void setDifficulty(int d) {
         if (phase == Phase.LOBBY || phase == Phase.FINISHED) {
             difficulty = Math.max(0, Math.min(2, d));
+            preview();
         }
+    }
+
+    /** True to play up through the levels, false for a quick match. */
+    public synchronized void setLevels(boolean on) {
+        if (phase == Phase.LOBBY || phase == Phase.FINISHED) {
+            levels = on;
+            preview();
+        }
+    }
+
+    /** Picks a level that is open. Returns false for one that is not. */
+    public synchronized boolean chooseLevel(int number) {
+        if (phase != Phase.LOBBY && phase != Phase.FINISHED || !ladder.choose(number)) {
+            return false;
+        }
+        preview();
+        return true;
+    }
+
+    /** The levels already won, as Ladder.save() wrote them. */
+    public synchronized void loadLadder(String saved) {
+        ladder.load(saved);
+        preview();
+    }
+
+    /** In the menu the ground behind it follows the choice; a finished match stays as it was. */
+    private void preview() {
+        if (phase == Phase.LOBBY) {
+            arrange();
+            prepareBall();
+        }
+    }
+
+    private int venue() {
+        return level == null ? Level.ARENA : level.venue;
+    }
+
+    /** Sets up the conditions for the chosen match. */
+    private void arrange() {
+        level = levels ? Level.get(ladder.chosen()) : null;
+        overs = level == null ? quickOvers : level.overs;
+        skill = level == null ? difficulty : level.skill;
     }
 
     public synchronized void setAutoRun(boolean on) {
@@ -223,30 +288,69 @@ public final class Match {
         if (phase != Phase.LOBBY && phase != Phase.FINISHED) {
             return;
         }
-        paused = false;
-        runs = wickets = balls = 0;
-        longest = fours = sixes = dots = runOuts = 0;
-        won = tied = false;
-        log.clear();
-        wagon.clear();
+        clear();
         buildOrder();
-        maxWickets = overs == 2 ? 3 : overs == 5 ? 5 : 10;
-        float rpo = new float[]{6.8f, 8.8f, 10.4f}[difficulty] + (overs == 2 ? 1.4f : overs == 10 ? -0.9f : 0f);
-        target = Math.round(overs * rpo * (0.93f + 0.14f * rng.nextFloat())) + 1;
+        arrange();
+        if (level != null) {
+            maxWickets = level.wickets;
+            target = level.target;
+        } else {
+            maxWickets = overs == 2 ? 3 : overs == 5 ? 5 : 10;
+            float rpo = Shot.by(skill, 6.8f, 8.8f, 10.4f) + (overs == 2 ? 1.4f : overs == 10 ? -0.9f : 0f);
+            target = Math.round(overs * rpo * (0.93f + 0.14f * rng.nextFloat())) + 1;
+        }
         prepareBall();
         go(Phase.INTRO);
         headline = "CHASE " + target;
-        kicker = "THE TARGET";
+        kicker = level == null ? "THE TARGET" : "LEVEL " + level.number;
         detail = target + " to win from " + overs * 6 + " balls, " + maxWickets + " wickets in hand";
         emit(EV_START, 0, -1);
     }
 
-    public synchronized void toLobby() {
+    /** Plays the match that has just finished again. */
+    public synchronized void again() {
+        if (phase == Phase.FINISHED && level != null) {
+            ladder.choose(level.number);
+        }
+        start();
+    }
+
+    /** After a win: goes on to the next level. */
+    public synchronized boolean onward() {
+        if (!canGoOn()) {
+            return false;
+        }
+        ladder.choose(level.number + 1);
+        start();
+        return true;
+    }
+
+    /** Whether the result on screen leads to another level. */
+    public synchronized boolean canGoOn() {
+        return phase == Phase.FINISHED && won && level != null && !level.last();
+    }
+
+    private void clear() {
         paused = false;
         runs = wickets = balls = target = 0;
+        longest = fours = sixes = dots = runOuts = 0;
+        won = tied = opened = false;
+        stars[0] = stars[1] = stars[2] = false;
         log.clear();
+        gained.clear();
         wagon.clear();
+    }
+
+    private void note(String symbol, int got) {
+        log.add(symbol);
+        gained.add(got);
+        lastSymbol = symbol;
+    }
+
+    public synchronized void toLobby() {
+        clear();
         buildOrder();
+        arrange();
         prepareBall();
         go(Phase.LOBBY);
     }
@@ -274,6 +378,8 @@ public final class Match {
         if (phase == Phase.INTRO && phaseT > 0.8f || phase == Phase.BREAK && phaseT > 0.6f
                 || phase == Phase.DEAD && phaseT > 0.7f) {
             phaseT = 99f;
+        } else if (phase == Phase.FINISHED && phaseT > 0.7f && resultTime() < 0f) {
+            phaseT = PARTY;
         }
     }
 
@@ -298,6 +404,9 @@ public final class Match {
     // Setting up a ball
     // =====================================================================
     private int styleForOver(int o) {
+        if (level != null) {
+            return level.style(o);
+        }
         int[] s = overs == 2 ? new int[]{Delivery.PACE, Delivery.DEATH}
                 : overs == 5 ? new int[]{Delivery.PACE, Delivery.SPIN, Delivery.SWING, Delivery.BOUNCE, Delivery.DEATH}
                 : new int[]{Delivery.PACE, Delivery.SWING, Delivery.PACE, Delivery.SPIN, Delivery.SPIN, Delivery.BOUNCE, Delivery.SPIN,
@@ -314,10 +423,10 @@ public final class Match {
             case Delivery.BOUNCE: plan = Field.SHORT_BALL; break;
             case Delivery.DEATH: plan = Field.DEATH; break;
             case Delivery.SWING: plan = need > 11f ? Field.BALANCED : Field.ATTACK; break;
-            default: plan = balls < 6 && difficulty > 0 ? Field.ATTACK : Field.BALANCED; break;
+            default: plan = balls < 6 && skill >= 0.5f ? Field.ATTACK : Field.BALANCED; break;
         }
         int hand = striker.left ? -1 : 1;
-        delivery = Delivery.bowl(style, hand, difficulty, rng);
+        delivery = Delivery.bowl(style, hand, skill, level == null ? 1f : level.pace, level == null ? Level.TRUE : level.pitch, rng);
         for (int i = 2; i < 11; i++) {
             Field.Pos p = plan.at[i - 2];
             Fielder f = team[i];
@@ -333,7 +442,7 @@ public final class Match {
         Fielder b = team[0];
         b.homeX = 0.85f;
         b.homeZ = -9.8f - runUp();
-        float vm = new float[]{5.9f, 6.5f, 7.1f}[difficulty];
+        float vm = Shot.by(skill, 5.9f, 6.5f, 7.1f);
         for (Fielder f : team) {
             f.x = f.homeX;
             f.z = f.homeZ;
@@ -398,7 +507,7 @@ public final class Match {
                 bz = w[2];
             }
         }
-        if (hot < 3 - difficulty) {                        // sharper captains react sooner
+        if (hot < Math.max(1, 3 - Math.round(skill))) {                        // sharper captains react sooner
             return;
         }
         double a = angle(bx, bz);
@@ -479,7 +588,7 @@ public final class Match {
         double atBat = pt < delivery.tBat ? now + (delivery.tBat - pt) / rate * 1000.0 : now - hold * 1000.0;
         float raw = (float) (s.timeMs - atBat);
         float dt = raw - SCREEN_LAG - bias[slot];
-        Shot.Windows w = Shot.Windows.of(difficulty, assist);
+        Shot.Windows w = Shot.Windows.of(skill, assist);
         if (dt < -Math.max(300f, w.poor * 1.6f)) {
             if (!s.lift && s.speed > powerRef[slot] * 0.6f) {
                 tooEarly = dt;                          // far too soon: there is still time to swing again
@@ -597,10 +706,16 @@ public final class Match {
         }
         switch (phase) {
             case LOBBY:
+                break;
             case FINISHED:
+                for (int i = 0; i < 3; i++) {
+                    if (stars[i] && resultTime() >= STAR_AT[i] && resultTime() - dt < STAR_AT[i]) {
+                        emit(EV_STAR, i, -1);
+                    }
+                }
                 break;
             case INTRO:
-                if (phaseT > 4.2f) {
+                if (phaseT > (level == null ? 4.2f : 6.5f)) {
                     go(Phase.READY);
                 }
                 break;
@@ -683,7 +798,7 @@ public final class Match {
         if (relT >= 0f) {
             pt = relT;
             rate = base;
-            Shot.Windows w = Shot.Windows.of(difficulty, assist);
+            Shot.Windows w = Shot.Windows.of(skill, assist);
             holdMax = (w.poor + SCREEN_LAG + Math.max(0f, bias[striker.slot]) + 85f) / 1000f;
             go(Phase.DELIVERY);
             emit(EV_RELEASE, delivery.kph, striker.slot);
@@ -691,8 +806,8 @@ public final class Match {
     }
 
     /** How long the ball takes to arrive as seen on screen: slowed down so people can react. */
-    private float visibleTime() {
-        float t = new float[]{1.34f, 1.10f, 0.90f}[difficulty];
+    public synchronized float visibleTime() {
+        float t = Shot.by(skill, 1.34f, 1.10f, 0.90f);
         return delivery.spin ? t + 0.24f : t;
     }
 
@@ -731,7 +846,7 @@ public final class Match {
             return;
         }
         if (!resolved && hold >= holdMax && maybe != null) {
-            judge(maybeSlot, maybe, maybeDt, Shot.Windows.of(difficulty, assist));
+            judge(maybeSlot, maybe, maybeDt, Shot.Windows.of(skill, assist));
             if (phase != Phase.DELIVERY) {
                 return;
             }
@@ -777,8 +892,7 @@ public final class Match {
                 dots++;
                 balls++;
                 striker.balls++;
-                log.add("0");
-                lastSymbol = "0";
+                note("0", 0);
                 boolean swung = shot != null && !shot.left;
                 kicker = delivery.kph + " KM/H";
                 headline = swung ? shot.name : "LEFT ALONE";
@@ -825,7 +939,7 @@ public final class Match {
         }
         place(s, y, z0);
         float[] v = s.launch();
-        hit = BallPath.hit(ballX, y, z0, v[0], v[1], v[2], s.curl);
+        hit = BallPath.hit(venue(), ballX, y, z0, v[0], v[1], v[2], s.curl);
         ballT = 0f;
         sinceHit = 0f;
         juice = s.block ? 0f : 0.26f;
@@ -846,7 +960,7 @@ public final class Match {
         for (int i = -2; i <= 2; i++) {
             s.dirDeg = base + reach * i / 2f;
             float[] v = s.launch();
-            hit = BallPath.hit(ballX, y, z0, v[0], v[1], v[2], s.curl);
+            hit = BallPath.hit(venue(), ballX, y, z0, v[0], v[1], v[2], s.curl);
             float first = 99f, danger = 0f;
             for (Fielder f : team) {
                 intercept(f, 0f);
@@ -1172,7 +1286,7 @@ public final class Match {
     private void reached(Fielder f) {
         float v = ballT < hit.duration() ? hit.speed(ballT) : 0f;
         if (f.planCatch) {
-            float p = new float[]{0.60f, 0.74f, 0.85f}[difficulty];
+            float p = Math.min(0.88f, Shot.by(skill, 0.60f, 0.74f, 0.85f));
             float spare = f.covers(f.planT - f.react) - dist(f.homeX, f.homeZ, f.planX, f.planZ);
             p += f.planDive ? -0.34f : Shot.clamp(spare * 0.045f, -0.12f, 0.12f);
             float gap = dist(f.homeX, f.homeZ, 0f, 8.8f);
@@ -1197,7 +1311,7 @@ public final class Match {
             deflect(f, 0.22f);
             return;
         }
-        float ok = new float[]{0.90f, 0.95f, 0.98f}[difficulty] - (f.planDive ? 0.16f : 0f) - (v > 26f ? 0.10f : 0f);
+        float ok = Math.min(0.99f, Shot.by(skill, 0.90f, 0.95f, 0.98f)) - (f.planDive ? 0.16f : 0f) - (v > 26f ? 0.10f : 0f);
         if (rng.nextFloat() < ok) {
             holder = f;
             f.state = Fielder.HAS_BALL;
@@ -1217,7 +1331,7 @@ public final class Match {
         float c = (float) Math.cos(a), s = (float) Math.sin(a);
         float nx = (vx * c - vz * s) * keep, nz = (vx * s + vz * c) * keep;
         float px = hit.x(ballT), pz = hit.z(ballT), py = Math.max(0.05f, hit.y(ballT) * 0.7f);
-        hit = BallPath.hit(px, py, pz, nx, 0.8f, nz, 0f);
+        hit = BallPath.hit(venue(), px, py, pz, nx, 0.8f, nz, 0f);
         ballT = 0f;
         for (Fielder o : team) {
             o.react = o == f ? (f.planDive ? 1.1f : 0.7f) : 0.12f;
@@ -1282,7 +1396,7 @@ public final class Match {
                 throwFromY = 1.95f;
                 throwFromZ = f.z;
                 float d = dist(f.x, f.z, 0f, throwEnd * Field.STUMPS_Z);
-                throwDur = d / new float[]{26f, 28.5f, 31f}[difficulty] + 0.08f;
+                throwDur = d / Shot.by(skill, 26f, 28.5f, 31f) + 0.08f;
                 emit(EV_THROW, d, -1);
                 f.state = Fielder.THROWING;
                 collector = atStumps(throwEnd);
@@ -1366,7 +1480,7 @@ public final class Match {
         Fielder c = collector;
         float d = c == null ? 9f : dist(c.x, c.z, 0f, throwEnd * Field.STUMPS_Z);
         if (danger) {
-            float direct = new float[]{0.16f, 0.24f, 0.34f}[difficulty];
+            float direct = Shot.by(skill, 0.16f, 0.24f, 0.34f);
             if (rng.nextFloat() < direct) {
                 breakIn = 0f;                              // direct hit
             } else {
@@ -1506,8 +1620,7 @@ public final class Match {
     private void finishRuns() {
         scoreRan();
         int n = ranThisBall;
-        log.add(String.valueOf(n));
-        lastSymbol = String.valueOf(n);
+        note(String.valueOf(n), n);
         if (n == 0) {
             dots++;
         }
@@ -1534,8 +1647,7 @@ public final class Match {
             fours++;
             striker.fours++;
         }
-        log.add(String.valueOf(n));
-        lastSymbol = String.valueOf(n);
+        note(String.valueOf(n), n);
         ranThisBall = 0;
         queued = 0;
         runningNow = false;
@@ -1601,8 +1713,7 @@ public final class Match {
             balls++;
             striker.balls++;
         }
-        log.add("W");
-        lastSymbol = "W";
+        note("W", "RUN OUT".equals(how) ? ranThisBall : 0);
         kicker = b.name + "  " + b.runs + " (" + b.balls + ")";
         headline = how;
         detail = text;
@@ -1659,7 +1770,22 @@ public final class Match {
         }
         int left = overs * 6 - balls, wl = maxWickets - wickets;
         kicker = won ? "CHASE COMPLETE" : tied ? "SCORES LEVEL" : "CHASE OVER";
-        headline = won ? "YOU WIN" : tied ? "IT'S A TIE" : "SO CLOSE";
+        headline = won ? "YOU WIN" : tied ? "IT'S A TIE" : target - 1 - runs <= 8 ? "SO CLOSE" : "NOT THIS TIME";
+        if (level != null) {
+            int got = 0;
+            for (int i = 0; i < 3 && won; i++) {
+                stars[i] = level.goal(i).met(this);
+                got += stars[i] ? 1 : 0;
+            }
+            if (won) {
+                opened = ladder.won(level.number, got);
+                ladder.choose(Math.min(Level.COUNT, level.number + 1));      // the menu waits at the next one
+                kicker = "LEVEL " + level.number + " COMPLETE";
+                headline = level.last() ? "CHAMPIONS" : "YOU WIN";
+            } else {
+                kicker = "LEVEL " + level.number;
+            }
+        }
         detail = won ? "Won by " + wl + (wl == 1 ? " wicket" : " wickets") + " with " + left + (left == 1 ? " ball" : " balls") + " to spare."
                 : tied ? "One more run would have done it." : "Short by " + (target - 1 - runs) + (target - 1 - runs == 1 ? " run." : " runs.");
         emit(won ? EV_WIN : EV_LOSE, 0, -1);
@@ -1702,16 +1828,59 @@ public final class Match {
         return phaseT;
     }
 
+    /** Seconds the result page has been up; negative while a win is being celebrated, or before the end. */
+    public synchronized float resultTime() {
+        return phase == Phase.FINISHED ? phaseT - (won ? PARTY : 0f) : -9f;
+    }
+
     public synchronized boolean isPaused() {
         return paused;
     }
 
+    /** Overs in this match, or in the one chosen in the menu. */
     public synchronized int overs() {
         return overs;
     }
 
+    public synchronized int quickOvers() {
+        return quickOvers;
+    }
+
+    /** The bowling chosen for quick matches. */
     public synchronized int difficulty() {
         return difficulty;
+    }
+
+    /** How good the other side is: 0 easy, 1 medium, 2 hard, and anything around and between. */
+    public synchronized float skill() {
+        return skill;
+    }
+
+    public synchronized boolean levels() {
+        return levels;
+    }
+
+    /** The level being played or chosen, or null for a quick match. */
+    public synchronized Level level() {
+        return level;
+    }
+
+    public synchronized Ladder ladder() {
+        return ladder;
+    }
+
+    /** Whether this win earned a star: 0 for winning, 1 and 2 for the other goals. */
+    public synchronized boolean star(int i) {
+        return stars[i];
+    }
+
+    public synchronized int starsWon() {
+        return (stars[0] ? 1 : 0) + (stars[1] ? 1 : 0) + (stars[2] ? 1 : 0);
+    }
+
+    /** True when this win opened a level for the first time. */
+    public synchronized boolean openedNew() {
+        return opened;
     }
 
     public synchronized boolean autoRun() {
@@ -1822,7 +1991,12 @@ public final class Match {
     }
 
     public synchronized String bowlerName(int over) {
-        return BOWLERS[styleForOver(over)];
+        return BOWLERS[(level == null ? 0 : (level.number - 1) % 5 * 5) + styleForOver(over)];
+    }
+
+    /** The kind of bowling in an over: PACE, SPIN ... */
+    public synchronized String styleOf(int over) {
+        return Delivery.STYLE[styleForOver(over)];
     }
 
     public synchronized int bowlerNumber() {
@@ -1975,11 +2149,24 @@ public final class Match {
 
     public synchronized int overRuns(int over) {
         int s = 0;
-        for (int i = over * 6; i < Math.min(log.size(), over * 6 + 6); i++) {
-            String v = log.get(i);
-            s += v.equals("W") ? 0 : Integer.parseInt(v);
+        for (int i = over * 6; i < Math.min(gained.size(), over * 6 + 6); i++) {
+            s += gained.get(i);
         }
         return s;
+    }
+
+    /** Wickets that fell in an over. */
+    public synchronized int overWickets(int over) {
+        int s = 0;
+        for (int i = over * 6; i < Math.min(log.size(), over * 6 + 6); i++) {
+            s += log.get(i).equals("W") ? 1 : 0;
+        }
+        return s;
+    }
+
+    /** Overs that have had at least one ball. */
+    public synchronized int oversBowled() {
+        return (log.size() + 5) / 6;
     }
 
     /** Symbols of the balls bowled so far in the current over. */

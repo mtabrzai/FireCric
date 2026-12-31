@@ -87,7 +87,7 @@ public final class BallPath {
      * The ball off the bat: flight, bounces on the outfield, rolling to a stop, and what
      * happens at the boards or in the stand once it has crossed the rope.
      */
-    public static BallPath hit(float px, float py, float pz, float vx, float vy, float vz, float curl) {
+    public static BallPath hit(int venue, float px, float py, float pz, float vx, float vy, float vz, float curl) {
         BallPath p = new BallPath((int) (11f / DT));
         boolean roll = false;
         boolean dead = false;
@@ -126,7 +126,7 @@ public final class BallPath {
             px += vx * DT;
             py += vy * DT;
             pz += vz * DT;
-            float floor = R + Field.standHeight(px, pz);
+            float floor = R + Field.standHeight(venue, px, pz);
             if (!roll && py < floor && vy < 0f) {
                 if (p.firstBounce < 0) {
                     p.firstBounce = i + 1;

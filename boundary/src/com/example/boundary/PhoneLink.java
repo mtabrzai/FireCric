@@ -2,6 +2,7 @@ package com.example.boundary;
 
 import com.example.boundary.game.Batter;
 import com.example.boundary.game.Delivery;
+import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
 import com.example.boundary.game.Swing;
 
@@ -40,8 +41,12 @@ public final class PhoneLink {
             m.callRun();
         } else if (v.equals("BACK")) {
             m.sendBack();
-        } else if (v.equals("START") || v.equals("AGAIN")) {
+        } else if (v.equals("START")) {
             m.start();
+        } else if (v.equals("AGAIN")) {
+            m.again();
+        } else if (v.equals("ONWARD")) {
+            m.onward();
         } else if (v.equals("NEXT")) {
             m.next();
         } else if (v.equals("PAUSE")) {
@@ -64,6 +69,10 @@ public final class PhoneLink {
                 m.setOvers(Integer.parseInt(val));
             } else if (key.equals("level")) {
                 m.setDifficulty(Integer.parseInt(val));
+            } else if (key.equals("mode")) {
+                m.setLevels(val.equals("levels"));
+            } else if (key.equals("stage")) {
+                return m.chooseLevel(Integer.parseInt(val));
             } else if (key.equals("run")) {
                 m.setAutoRun(val.equals("auto"));
             } else if (key.equals("assist")) {
@@ -83,7 +92,7 @@ public final class PhoneLink {
     public String state(int slot, boolean udpWorks) {
         Map<String, String> k = new LinkedHashMap<String, String>();
         Match.Phase p = m.phase();
-        String s = m.isPaused() ? "PAUSED" : p == Match.Phase.RUNUP || p == Match.Phase.DELIVERY ? "BOWLING" : p.name();
+        String s = m.isPaused() ? "PAUSED" : p == Match.Phase.FINISHED && m.resultTime() < 0f ? "DEAD" : p == Match.Phase.RUNUP || p == Match.Phase.DELIVERY ? "BOWLING" : p.name();
         Batter a = m.striker(), b = m.nonStriker();
         k.put("screen", s);
         k.put("you", String.valueOf(slot + 1));
@@ -96,7 +105,8 @@ public final class PhoneLink {
         k.put("target", String.valueOf(m.target()));
         k.put("need", String.valueOf(m.needed()));
         k.put("left", String.valueOf(m.ballsLeft()));
-        k.put("set_overs", String.valueOf(m.overs()));
+        k.put("set_mode", m.levels() ? "levels" : "quick");
+        k.put("set_overs", String.valueOf(m.quickOvers()));
         k.put("set_level", String.valueOf(m.difficulty()));
         k.put("set_run", m.autoRun() ? "auto" : "manual");
         k.put("set_assist", m.assist() ? "1" : "0");
@@ -116,6 +126,24 @@ public final class PhoneLink {
             k.put("symbol", m.lastSymbol());
             k.put("headline", m.headline());
             k.put("detail", m.detail());
+        }
+        Level v = m.level();
+        if (v != null && (p == Match.Phase.LOBBY || p == Match.Phase.INTRO || p == Match.Phase.FINISHED)) {
+            k.put("stage", String.valueOf(v.number));
+            k.put("ladder", m.ladder().digits());
+            k.put("ground", v.ground);
+            k.put("rival", v.rival);
+            k.put("chase", v.target + " from " + v.balls() + " balls");
+            k.put("goal1", v.goal(1).text());
+            k.put("goal2", v.goal(2).text());
+            k.put("tip", v.lesson);
+        }
+        if (p == Match.Phase.FINISHED) {
+            k.put("won", m.won() ? "1" : "0");
+            if (v != null) {
+                k.put("stars", (m.star(0) ? "1" : "0") + (m.star(1) ? "1" : "0") + (m.star(2) ? "1" : "0"));
+                k.put("onward", m.canGoOn() ? Level.get(v.number + 1).ground : "");
+            }
         }
         if (p == Match.Phase.READY || p == Match.Phase.RUNUP) {
             Delivery d = m.delivery();
@@ -145,6 +173,7 @@ public final class PhoneLink {
             case Match.EV_RUN: server.event(-1, "RAN", v); break;
             case Match.EV_RUN_CALL: server.event(-1, e.value > 0 ? "GO" : "SENTBACK", v); break;
             case Match.EV_WIN: server.event(-1, "WIN", v); break;
+            case Match.EV_STAR: server.event(-1, "STAR", v); break;
             case Match.EV_LOSE: server.event(-1, "LOSE", v); break;
             default: break;
         }

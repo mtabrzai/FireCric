@@ -13,10 +13,14 @@ public final class Field {
     public static final float STUMP_HALF = 0.114f;
 
     /** Height of the terrace (or 0 on the grass) for balls hit into the crowd. */
-    public static float standHeight(float x, float z) {
+    public static float standHeight(int venue, float x, float z) {
         float r = (float) Math.sqrt(x * x + z * z);
-        if (r < STAND_IN) {
+        if (r < STAND_IN || venue == Level.VILLAGE) {
             return 0f;
+        }
+        if (venue == Level.TOWN) {                       // two low stands square of the wicket, open grass elsewhere
+            float a = (float) Math.abs(Math.atan2(x, -z));
+            return Math.abs(a - 1.32f) < 0.52f && r < 87f ? 1.3f + (r - STAND_IN) * 0.55f : 0f;
         }
         return Math.min(26f, 1.4f + (r - STAND_IN) * 0.52f);
     }

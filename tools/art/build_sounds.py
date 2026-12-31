@@ -121,6 +121,56 @@ def crowd_loop(d=12.0):
     return out + c
 
 
+def birds(d=14.0):
+    """A summer morning: sparrows, a blackbird's phrases, a far wood pigeon and a little wind."""
+    n = int(SR * d)
+    buf = np.zeros(n * 2)
+
+    def whistle(f0, f1, w, wob=0.0, rate=0.0):
+        x = t(w)
+        f = f0 + (f1 - f0) * (x / w) + wob * np.sin(2 * np.pi * rate * x)
+        return np.sin(2 * np.pi * np.cumsum(f) / SR) * np.sin(np.pi * x / w) ** 0.8
+
+    for _ in range(34):                                   # sparrows chatter in little bursts
+        at, f, a = rng.uniform(0, d), rng.uniform(3300, 5200), rng.uniform(0.05, 0.28)
+        for k in range(rng.integers(1, 5)):
+            place(buf, whistle(f * rng.uniform(1.05, 1.25), f * rng.uniform(0.80, 0.95), rng.uniform(0.035, 0.075)), at + k * rng.uniform(0.09, 0.16), a)
+    for at in (1.2, 5.4, 9.7, 12.2):                      # blackbird
+        a = rng.uniform(0.22, 0.36)
+        for k in range(rng.integers(4, 7)):
+            f = rng.uniform(1700, 2900)
+            place(buf, whistle(f, f * rng.uniform(0.82, 1.22), rng.uniform(0.10, 0.24), rng.uniform(0, 90), rng.uniform(18, 34)), at, a)
+            at += rng.uniform(0.15, 0.27)
+        place(buf, whistle(5200, 4300, 0.16, 380, 60), at, a * 0.4)
+    for at in (3.3, 10.9):                                # coo, COO, coo, cu-coo
+        for dt, w, a in ((0, .24, .5), (.34, .46, 1), (.92, .28, .7), (1.32, .15, .5), (1.52, .28, .7)):
+            place(buf, whistle(455, 425, w), at + dt, 0.11 * a)
+    out = buf[:n] + buf[n:]
+    x = np.arange(n) / n * 2 * np.pi
+    wind = band(rng.standard_normal(n), 120, 700)
+    out += wind / np.abs(wind).max() * 0.035 * (1 + 0.5 * np.sin(x * 2) + 0.3 * np.sin(x * 3 + 1))
+    echo = np.roll(out, int(0.11 * SR)) * 0.20 + np.roll(out, int(0.23 * SR)) * 0.10      # off the trees
+    return out + band(echo, 200, 3200)
+
+
+def bell(f, d=1.3):
+    x = t(d)
+    return sum(a * np.sin(2 * np.pi * f * k * x) * np.exp(-x / c) for k, a, c in ((1, 1, .42), (2.0, .42, .30), (3.01, .22, .16), (4.17, .12, .09), (5.43, .07, .05))) * np.clip(x / 0.002, 0, 1) * np.clip((d - x) / 0.25, 0, 1)
+
+
+def fanfare():
+    """Level complete: a rising run of bells over a warm chord."""
+    d = 3.4
+    out = np.zeros(int(SR * d))
+    for i, f in enumerate((392.0, 493.9, 587.3, 784.0)):
+        place(out, bell(f * 2, 1.6), 0.13 * i, 0.55 + 0.12 * i)
+    x = t(d - 0.5)
+    env = np.clip(x / 0.10, 0, 1) * np.exp(-np.clip(x - 0.7, 0, None) / 0.65) * np.clip((d - 0.5 - x) / 0.3, 0, 1)
+    pad = sum(np.sin(2 * np.pi * f * k * x + k + f) * a / k ** 1.3 for f, a in ((196.0, .8), (293.7, .7), (392.0, .7), (493.9, .5)) for k in (1, 2, 3, 4, 5))
+    place(out, band(pad * env, 120, 2600), 0.5, 0.20)
+    return room(out, 0.8, 0.10)
+
+
 def norm(x, peak):
     return x / np.abs(x).max() * peak
 
@@ -168,6 +218,15 @@ def main():
     save("gasp", voices(0.9, 45, 150, 330, OH, lambda k: 0.16 * np.sin(np.pi * k ** 0.6), 0.10), 0.55)
     save("crowd", crowd_loop(), 0.50, 3)
     save("tick", ring(0.06, 1250, 0.010) + ring(0.06, 2500, 0.005, .4), 0.35)
+    # the smaller grounds, and moving up a level
+    d = 2.6
+    small = claps(d, 34, lambda q: min(1, q * 7) * (1 - q) ** 0.9)
+    v = voices(1.7, 9, 140, 330, AH, lambda k: 0.10 * np.sin(np.pi * k) - 0.08 * k, 0.12)
+    place(small, v / np.abs(v).max() * np.abs(small).max(), 0.08, 0.9)
+    save("cheer_small", small, 0.80)
+    save("birds", birds(), 0.55, 3)
+    save("star", room(bell(1174.7), 0.7, 0.08), 0.75)
+    save("levelup", fanfare(), 0.85)
 
 
 if __name__ == "__main__":

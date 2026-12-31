@@ -303,7 +303,10 @@ public final class Brain implements SessionClient.Listener, BatTracker.Out {
             link.send("SET", p[1], p[2]);
             st.put("set_" + p[1], p[2]);                         // show it at once
             shell.buzz(BUZZ_TICK, 0.4f);
-        } else if (a.equals("start") || a.equals("again") || a.equals("pause") || a.equals("resume") || a.equals("lobby")) {
+        } else if (a.startsWith("stage:")) {
+            link.send("SET", "stage", a.substring(6));
+            shell.buzz(BUZZ_TICK, 0.4f);
+        } else if (a.equals("start") || a.equals("again") || a.equals("onward") || a.equals("pause") || a.equals("resume") || a.equals("lobby")) {
             link.send(a.toUpperCase(java.util.Locale.US));
             shell.buzz(BUZZ_TICK, 0.8f);
         } else if (a.equals("run")) {
@@ -406,6 +409,8 @@ public final class Brain implements SessionClient.Listener, BatTracker.Out {
             shell.buzz(BUZZ_WICKET, 1f);
         } else if (n.equals("WIN")) {
             shell.buzz(BUZZ_WIN, 1f);
+        } else if (n.equals("STAR")) {
+            shell.buzz(BUZZ_SET, 1f);
         } else if (n.equals("LOSE")) {
             shell.buzz(BUZZ_LOSE, 1f);
         } else if (n.equals("RAN")) {
