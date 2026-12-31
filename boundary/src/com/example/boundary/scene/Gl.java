@@ -66,7 +66,26 @@ final class Gl {
         return t[0];
     }
 
+    /** A decoded picture, ready to be handed to the graphics chip. */
+    static final class Pixels {
+        String name;
+        int w, h;
+        ByteBuffer data;
+    }
+
     static void upload(int tex, Bitmap bmp, boolean repeat, boolean mips) {
+        upload(tex, pixels(bmp), repeat, mips);
+    }
+
+    static int texture(Pixels p, boolean repeat, boolean mips) {
+        int[] t = new int[1];
+        GLES20.glGenTextures(1, t, 0);
+        upload(t[0], p, repeat, mips);
+        return t[0];
+    }
+
+    /** Unpacks a bitmap. Any thread may do this. */
+    static Pixels pixels(Bitmap bmp) {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int[] px = new int[w];
         ByteBuffer d = direct(w * h * 4);
@@ -83,6 +102,14 @@ final class Gl {
             d.put(row);
         }
         d.position(0);
+        Pixels o = new Pixels();
+        o.w = w;
+        o.h = h;
+        o.data = d;
+        return o;
+    }
+
+    private static void upload(int tex, Pixels p, boolean repeat, boolean mips) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex);
         int wrap = repeat ? GLES20.GL_REPEAT : GLES20.GL_CLAMP_TO_EDGE;
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, wrap);
@@ -91,7 +118,7 @@ final class Gl {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
                 mips ? GLES20.GL_LINEAR_MIPMAP_LINEAR : GLES20.GL_LINEAR);
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
-        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, d);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, p.w, p.h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, p.data);
         if (mips) {
             GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
         }

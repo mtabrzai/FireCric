@@ -29,7 +29,7 @@ public final class Shot {
     public float curl;
     int family;
 
-    /** Timing windows (ms either side) for a difficulty level. */
+    /** Timing windows (ms either side) for the skill of the other side. */
     public static final class Windows {
         public final float perfect, good, poor;
 
@@ -39,14 +39,15 @@ public final class Shot {
             poor = o;
         }
 
-        public static Windows of(int difficulty, boolean assist) {
+        public static Windows of(float skill, boolean assist) {
             float k = assist ? 1.3f : 1f;
-            switch (difficulty) {
-                case 0: return new Windows(55f * k, 110f * k, 190f * k);
-                case 2: return new Windows(34f * k, 68f * k, 120f * k);
-                default: return new Windows(44f * k, 88f * k, 155f * k);
-            }
+            return new Windows(by(skill, 55f, 44f, 34f) * k, by(skill, 110f, 88f, 68f) * k, by(skill, 190f, 155f, 120f) * k);
         }
+    }
+
+    /** A value for any skill from the ones for EASY (0), MEDIUM (1) and HARD (2). */
+    static float by(float skill, float easy, float medium, float hard) {
+        return skill <= 1f ? easy + (medium - easy) * skill : medium + (hard - medium) * (skill - 1f);
     }
 
     private static float band(float v, float lo, float hi, float softLo, float softHi) {

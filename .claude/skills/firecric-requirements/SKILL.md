@@ -28,6 +28,8 @@ and this skill differ, `requirement.md` is right.
   checking, several rounds each time.
 - **R10 Delivered in the repository.** Pull request merged to `main`, and both APKs kept in
   `releases/<version>/` next to the older ones.
+- **R11 Levels to move up through.** Winning a match opens the next of 12 levels, each harder and each
+  at its own ground. Stars for extra goals. Progress is kept. A quick match stays available.
 
 ## Decisions the owner has made
 
@@ -51,6 +53,11 @@ Ask again only if a request clearly goes against one of these.
 
 ## Rules that are easy to break
 
+- **Levels live in one table**, `game/Level.java`. After changing a target, skill or bowling there, run
+  `LevelTest`: it plays every level hundreds of times and fails if one is easier than the last or
+  cannot be won. Its look is in `scene/Look.java` and `scene/Stadium.java`.
+- **Saved progress must keep working.** `Ladder.save()` writes one digit per level. Add new levels at
+  the end, so that the stars people have stay on the right levels.
 - **`Protocol.java` is the same file in both apps** below its package line. Change both, and raise
   `VERSION` if an old app could not talk to a new one.
 - **Logic stays free of Android types** so that it can be tested: everything in `game/`, `Console`,

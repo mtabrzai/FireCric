@@ -12,7 +12,7 @@ import java.util.Map;
  * TCP 8771: one line per message, UTF-8, fields separated by tabs.
  *   phone -> TV  HELLO 4 code phoneName deviceId | PING t | SWING t speed vx vy vz dx dy dz
  *                POSE t w x y z ax ay az (only if UDP is blocked) | RUN | BACK | START | NEXT
- *                PAUSE | RESUME | AGAIN | LOBBY | SET key value | BYE
+ *                PAUSE | RESUME | AGAIN | ONWARD (the next level) | LOBBY | SET key value | BYE
  *   TV -> phone  WELCOME tvName slot token | ERR CODE|VERSION|FULL | PONG t tvTime
  *                STATE key=value ... | EVENT name value
  * UDP 8772: discovery probe and reply, and the live bat orientation as 32-byte packets.

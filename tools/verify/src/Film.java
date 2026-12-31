@@ -40,6 +40,7 @@ import java.util.Random;
  *
  *   Film scan first last [skip]               what happens in each seed, and how long it lasts
  *   Film shoot seed balls events [skip]       raw 1620x720 RGB frames on standard output, 30 a second
+ *   Film levels events                        level 1 from the menu to its stars, then a ball on every other
  *
  * balls: stop after so many, 0 = play to the end. skip: balls to leave out, such as 3,4.
  */
@@ -244,10 +245,32 @@ public class Film {
         return Font.createFont(Font.TRUETYPE_FONT, new File("boundary/assets/fonts/Inter-" + n + ".ttf")).deriveFont(size);
     }
 
-    void shoot(int balls, String eventsFile, String skip) throws Exception {
+    /** Which stretch of a match to show; null shows it all. */
+    interface Cut {
+        /** -1 = not yet, 0 = leave out, 1 = show, 2 = that was the end. */
+        int show(Film f);
+    }
+
+    static OutputStream out;
+    static PrintWriter ev;
+    static double film;
+    static int ss = Integer.getInteger("ss", 1);
+
+    static void open(String eventsFile) throws Exception {
         GLES20.harnessInit(16, 16);
-        int ss = Integer.getInteger("ss", 1);
         Shots.target(W * ss, H * ss);
+        out = new BufferedOutputStream(System.out, 1 << 20);
+        ev = new PrintWriter(eventsFile);
+        film = 0;
+    }
+
+    static void close() throws Exception {
+        out.flush();
+        ev.printf(java.util.Locale.US, "%.3f 0 0%n", film);
+        ev.close();
+    }
+
+    void shoot(int balls, String skip, Cut cut, String caption) throws Exception {
         AssetManager am = new AssetManager(new File("boundary/assets"));
         Scene scene = new Scene(am, m, remote);
         scene.init();
@@ -267,21 +290,24 @@ public class Film {
         int uw = 170, uh = 368;
         ui.harnessLayout(uw * 2, uh * 2);
         Font big = font("Bold", 20), small = font("Medium", 15);
-        OutputStream out = new BufferedOutputStream(System.out, 1 << 20);
-        PrintWriter ev = new PrintWriter(eventsFile);
+        com.example.boundary.game.Level at = m.level();
+        ev.printf(java.util.Locale.US, "%.3f 100 %d%n", film, at == null ? 32 : at.venue * 10 + at.light);
         byte[] raw = new byte[(W + P) * H * 3];
-        double film = 0;
         int i = 0, tail = 0;
         while (true) {
             Match.Phase p = m.phase();
-            boolean dull = dull(skip);
+            int say = cut == null ? 1 : cut.show(this);
+            if (say == 2) {
+                return;
+            }
+            boolean dull = say < 1 || cut == null && dull(skip);
             List<Match.Ev> es = advance();
             for (Match.Ev e : es) {
                 scene.event(e);
             }
             i++;
             if (dull) {
-                if (i % 8 == 0) {
+                if (i % 8 == 0 && say >= 0) {
                     scene.draw(t);
                 }
                 continue;
@@ -307,6 +333,13 @@ public class Film {
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
             g.drawImage(s, 0, 0, null);
             g.drawImage(hb.img, 0, 0, null);
+            if (caption != null) {
+                g.setColor(new Color(0xD7FF67));
+                g.fillRoundRect(820 - 215, 30, 430, 54, 54, 54);            // between the score and the field map
+                g.setColor(new Color(0x061614));
+                g.setFont(big);
+                g.drawString(caption, 820 - g.getFontMetrics().stringWidth(caption) / 2, 64);
+            }
             g.setColor(new Color(0x0C2723));
             g.fillRect(W, 0, P, H);
             g.setFont(big);
@@ -325,13 +358,98 @@ public class Film {
                 raw[o + 2] = d[o];
             }
             out.write(raw);
-            if (p == Match.Phase.FINISHED && ++tail > 100 || balls > 0 && m.balls() >= balls && p == Match.Phase.DEAD && ++tail > 66) {
+            if (cut == null && p == Match.Phase.FINISHED && ++tail > 200 || balls > 0 && m.balls() >= balls && p == Match.Phase.DEAD && ++tail > 66) {
                 break;
             }
         }
-        out.flush();
-        ev.printf(java.util.Locale.US, "%.3f 0 0%n", film);
-        ev.close();
+    }
+
+    // ------------------------------------------------------------- the levels
+    static Film level(int n, long seed) {
+        Film f = new Film(seed);
+        StringBuilder won = new StringBuilder();
+        for (int i = 1; i <= com.example.boundary.game.Level.COUNT; i++) {
+            won.append(i < n ? "23123231232".charAt(i - 1) : '0');
+        }
+        f.m.loadLadder(won + ":" + n);
+        f.m.setLevels(true);
+        return f;
+    }
+
+    /** Runs a match without drawing: {balls, runs, wickets, first ball's runs, won}. */
+    static int[] outcome(int n, long seed) {
+        Film f = level(n, seed);
+        int guard = 0, first = -1;
+        while (f.m.phase() != Match.Phase.FINISHED && guard++ < 90000) {
+            f.advance();
+            if (first < 0 && f.m.log().size() == 1) {
+                first = f.m.log().get(0).equals("W") ? -9 : Integer.parseInt(f.m.log().get(0));
+            }
+        }
+        return new int[]{f.m.balls(), f.m.runs(), f.m.wickets(), first, f.m.won() ? 1 : 0, f.m.starsWon()};
+    }
+
+    static void levels(String events) throws Exception {
+        open(events);
+        // level 1: a quick win with all three stars
+        long seed = 1;
+        for (; ; seed++) {
+            int[] o = outcome(1, seed);
+            if (o[4] == 1 && o[5] == 3 && o[0] == 3) {
+                break;
+            }
+        }
+        System.err.println("level 1 seed " + seed);
+        level(1, seed).shoot(0, ",,", new Cut() {
+            @Override
+            public int show(Film f) {
+                Match.Phase p = f.m.phase();
+                float at = f.m.phaseTime();
+                if (p == Match.Phase.FINISHED) {
+                    return f.m.resultTime() > 4.2f ? 2 : 1;
+                }
+                return f.started && p == Match.Phase.INTRO ? at < 3f ? 1 : 0 : f.dull(",,") ? 0 : 1;
+            }
+        }, null);
+        // one good ball on each of the others
+        for (int n = 2; n <= com.example.boundary.game.Level.COUNT; n++) {
+            final boolean last = n == com.example.boundary.game.Level.COUNT, name = n == 2;
+            int want = new int[]{0, 0, 4, 6, 4, 6, 4, 2, 6, 4, 6, 4}[n - 1];
+            seed = 100 * n;
+            int[] o;
+            for (; ; seed++) {
+                o = outcome(n, seed);
+                if (last ? o[4] == 1 && o[0] <= 28 : o[3] == want) {
+                    break;
+                }
+            }
+            System.err.println("level " + n + " seed " + seed);
+            final int end = o[0];
+            level(n, seed).shoot(0, ",,", new Cut() {
+                @Override
+                public int show(Film f) {
+                    Match.Phase p = f.m.phase();
+                    float at = f.m.phaseTime();
+                    if (!f.started) {
+                        return -1;
+                    }
+                    if (last) {                                  // the winning ball, and the party
+                        if (p == Match.Phase.FINISHED) {
+                            return f.m.resultTime() > 3.6f ? 2 : 1;
+                        }
+                        return f.m.balls() < end - (p == Match.Phase.INPLAY || p == Match.Phase.DEAD ? 0 : 1) ? -1 : f.dull(",,") ? 0 : 1;
+                    }
+                    if (name && p == Match.Phase.INTRO) {
+                        return at < 2.6f ? 1 : 0;
+                    }
+                    if (p == Match.Phase.INTRO || p == Match.Phase.READY || p == Match.Phase.RUNUP && f.m.releaseClock() < -0.7f) {
+                        return p == Match.Phase.RUNUP ? 0 : -1;
+                    }
+                    return p == Match.Phase.DEAD && at > 1.0f ? 2 : 1;
+                }
+            }, "LEVEL " + n + "  ·  " + com.example.boundary.game.Level.get(n).ground);
+        }
+        close();
     }
 
     public static void main(String[] a) throws Exception {
@@ -341,7 +459,13 @@ public class Film {
             }
             System.exit(0);
         }
-        new Film(Long.parseLong(a[1])).shoot(Integer.parseInt(a[2]), a[3], "," + (a.length > 4 ? a[4] : "") + ",");
+        if (a[0].equals("levels")) {
+            levels(a[1]);
+            System.exit(0);
+        }
+        open(a[3]);
+        new Film(Long.parseLong(a[1])).shoot(Integer.parseInt(a[2]), "," + (a.length > 4 ? a[4] : "") + ",", null, null);
+        close();
         System.exit(0);
     }
 }

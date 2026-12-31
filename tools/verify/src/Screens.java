@@ -24,6 +24,7 @@ public class Screens {
         Shots.target(W * SS, H * SS);
         long seed = Long.parseLong(a[1]);
         Match m = new Match(new Random(seed));
+        Shots.level(m);
         final RemoteBat rb = new RemoteBat();
         AssetManager am = new AssetManager(new File("boundary/assets"));
         Scene s = new Scene(am, m, rb);
@@ -79,13 +80,13 @@ public class Screens {
                     s.event(e);
                 }
                 if (until != null && endAt < 0 && until.equals(m.phase() + (m.phase() == Match.Phase.DEAD ? m.lastSymbol() : ""))) {
-                    endAt = t + (m.phase() == Match.Phase.DELIVERY ? 600 : 1300);
+                    endAt = t + (m.phase() == Match.Phase.DELIVERY ? Integer.getInteger("into", 600) : 1300);
                 }
                 if (want - t < 450 || endAt > 0) {
                     s.draw(t);
                 }
                 if (want > 1e10 && m.phase() == Match.Phase.FINISHED && endAt < 0) {
-                    endAt = t + 1500;
+                    endAt = t + (m.level() == null ? 4000 : Integer.getInteger("after", 5800));
                 }
                 if (endAt > 0 && t > endAt) {
                     break;

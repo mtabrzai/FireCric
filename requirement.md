@@ -1,10 +1,10 @@
-# Boundary: requirements (v4.0)
+# Boundary: requirements (v4.1)
 
 Boundary is a cricket game for Fire TV. You stand in front of the TV holding your phone like a
 bat, and the batter on screen does what you do.
 
-These are the owner's requirements from 30 December 2026, written as things that can be checked.
-The numbers (R1 to R10) are used by the automatic checks in `tools/verify/`, which print a pass or
+These are the owner's requirements from 30 and 31 December 2026, written as things that can be checked.
+The numbers (R1 to R11) are used by the automatic checks in `tools/verify/`, which print a pass or
 a fail for each. Requirements from earlier versions are in
 [`docs/requirement-history.md`](docs/requirement-history.md).
 
@@ -17,11 +17,13 @@ The app and the ground must be very, very appealing: like watching a real match.
   and shadows, moving from motion capture.
 - Television camera work: behind the batter for the ball, then following the shot, the run-out,
   the catch or the umpire's signal.
-- Sound: bat, stumps and a crowd that reacts.
+- A marker shows where the ball will land. For a full toss it hangs in the air beside the bat.
+- Sound: bat, stumps and a crowd that reacts, as large as the ground.
 - The phone app looks like part of the same game.
 
-**Done when** every key moment (menu, ball, hit, four, six, wicket, result) is drawn without errors
-and a person has looked at the pictures.
+**Done when** every key moment (menu, ball, hit, four, six, wicket, result) is drawn without errors,
+no words are cut off, overlap or are too small on any page of either app, and a person has looked at
+the pictures.
 
 ## R2. Hit the ball anywhere, 360 degrees
 
@@ -70,9 +72,12 @@ clearly more boundaries than the wrong one, and good timing scores clearly more 
 
 - Every match is a chase: a target, a number of balls, a number of wickets.
 - The target, runs needed and balls left are always on the TV.
-- 2, 5 or 10 overs; easy, medium or hard bowling.
+- The over number and its kind of bowling are on the TV during play, such as OVER 2/5 · SPIN.
+- The result lists the innings over by over, with the kind of bowling and the runs of each over.
+- A quick match can be set to 2, 5 or 10 overs, against easy, medium or hard bowling.
 
-**Done when** every match ends with the right result, and harder levels set bigger targets.
+**Done when** every match ends with the right result, harder bowling sets bigger targets, and the
+over-by-over list adds up to the score.
 
 ## R7. One player or two, batting only
 
@@ -109,6 +114,40 @@ fielding.
 **Done when** the APKs in `releases/` are the version in the source, are signed, and install on the
 oldest systems they claim (Fire OS 5 for the TV, Android 5.0 for the phone).
 
+## R11. Levels to move up through
+
+Winning a match opens the next level.
+
+- **12 levels**, from a village green to a grand final. Each has its own ground, side to beat, light,
+  pitch, number of overs and target.
+
+  | Level | Ground | Against | Chase | New or different |
+  |---|---|---|---|---|
+  | 1 | Village Green | Bakers | 10 from 12 | gentle pace |
+  | 2 | Mill Meadow | Millers | 12 from 12 | spin |
+  | 3 | Orchard End | Farmhands | 13 from 12 | swing |
+  | 4 | Station Road | Enginemen | 22 from 18 | short balls |
+  | 5 | Harbour Ground | Dockers | 23 from 18 | yorkers |
+  | 6 | Clock Tower | Traders | 25 from 18 | sharper fielders |
+  | 7 | Bridge Stadium | Ferrymen | 32 from 24 | dry pitch: more turn |
+  | 8 | Old Fort | Sentinels | 38 from 24 | green pitch: the ball darts about |
+  | 9 | City Stadium | Comets | 39 from 24 | hard pitch: quicker and higher |
+  | 10 | Crown Arena | Night Owls | 45 from 30 | all five kinds of bowling |
+  | 11 | The Furnace | Ironclads | 46 from 30 | dry pitch at night |
+  | 12 | Grand Final | Unbeaten | 48 from 30 | everything |
+
+- Each level is harder than the one before: less time to react, finer timing, better fielders.
+- After a win, both the TV and the phone offer NEXT LEVEL. After a defeat or a tie they offer TRY AGAIN.
+- Up to **three stars** a level: one for winning, two for the level's own goals, such as "Hit 3 fours"
+  or "Win with 2 balls to spare". Stars are for fun. Only winning opens the next level.
+- Any level already open can be played again. A worse result never takes stars away.
+- Progress is kept on the TV. It works the same for one player and for two partners.
+- A quick match, with your own overs and bowling, stays available beside the levels.
+
+**Done when** only a win opens the next level, by phone and by TV remote; every level can be won; an
+average player wins the first almost always and the last about two times in five; no two levels look
+the same; and progress is still there after the TV app is closed.
+
 ## Not included
 
 - Bowling or fielding by players, playing over the internet, and iPhone.
@@ -125,3 +164,5 @@ real Fire TV or phone. Try these on real devices after each release:
    TV's delay as you play.
 5. Manual running with thumb taps and with the volume keys.
 6. Two phones together.
+7. Win level 1 and go on to level 2. The new ground should appear within a few seconds. Then close the
+   TV app, open it again, and see that level 2 is still open.

@@ -11,6 +11,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
+import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
 import com.example.boundary.scene.RemoteBat;
 import com.example.boundary.scene.Scene;
@@ -42,6 +43,8 @@ public class MainActivity extends Activity implements GameView.Host, Console.Scr
             code = PairingCode.newCode(new Random());
             prefs.edit().putString("code", code).apply();
         }
+        match.loadLadder(prefs.getString("ladder", ""));
+        match.setLevels(prefs.getBoolean("levels", true));
         match.setOvers(prefs.getInt("overs", 5));
         match.setDifficulty(prefs.getInt("level", 0));
         match.setAutoRun(prefs.getBoolean("auto", true));
@@ -105,6 +108,7 @@ public class MainActivity extends Activity implements GameView.Host, Console.Scr
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        scene.close();
         server.stop();
         sound.release();
     }
@@ -137,6 +141,9 @@ public class MainActivity extends Activity implements GameView.Host, Console.Scr
                     : e.type == Match.EV_BAT ? Math.max(loud, 0.4f) : loud;
         }
         loud = Math.max(0f, loud - dt * 0.16f);
+        Level v = match.level();
+        sound.place(v == null ? Level.ARENA : v.venue, v == null ? Level.DUSK : v.light);
+        hud.setCurtain(match.phase() == Match.Phase.INTRO && scene.arriving());
         sound.crowd(match.isPaused() ? 0.10f : 0.26f + loud * 0.5f + (match.phase() == Match.Phase.DELIVERY ? 0.05f : 0f), dt);
         if (now - lastHud > 32) {
             lastHud = now;
@@ -211,7 +218,8 @@ public class MainActivity extends Activity implements GameView.Host, Console.Scr
 
     @Override
     public void save() {
-        prefs.edit().putInt("overs", match.overs()).putInt("level", match.difficulty()).putBoolean("auto", match.autoRun())
+        prefs.edit().putBoolean("levels", match.levels()).putString("ladder", match.ladder().save())
+                .putInt("overs", match.quickOvers()).putInt("level", match.difficulty()).putBoolean("auto", match.autoRun())
                 .putBoolean("assist", match.assist()).putBoolean("left0", match.leftHanded(0)).putBoolean("left1", match.leftHanded(1)).apply();
     }
 

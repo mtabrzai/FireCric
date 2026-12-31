@@ -64,6 +64,9 @@ public final class Console implements SessionServer.Listener {
         List<Match.Ev> ev = match.drainEvents();
         for (Match.Ev e : ev) {
             link.event(e, server);
+            if (e.type == Match.EV_WIN) {
+                screen.save();               // a level won is kept at once
+            }
         }
         int want = remotePlays() ? 1 : 0;
         if (want != aimShown) {
@@ -204,8 +207,11 @@ public final class Console implements SessionServer.Listener {
     }
 
     private void menu(int k, boolean repeat) {
+        if (k == OK && match.phase() == Match.Phase.FINISHED && match.resultTime() < 0.7f) {
+            return;                                  // a press meant for the last ball
+        }
         String f = screen.focused();
-        boolean buttons = f.equals("again") || f.equals("lobby") || f.equals("resume") || f.equals("solo") || f.equals("remote");
+        boolean buttons = f.equals("next") || f.equals("again") || f.equals("lobby") || f.equals("resume") || f.equals("solo") || f.equals("remote");
         if (k == UP || k == DOWN) {
             screen.move(k == UP ? -1 : 1);
         } else if (k != OK && buttons) {
@@ -220,11 +226,22 @@ public final class Console implements SessionServer.Listener {
     }
 
     private void choose(String f, int d) {
-        if (f.equals("start") || f.equals("again")) {
+        if (f.equals("start")) {
             roster();
             match.start();
+        } else if (f.equals("again")) {
+            roster();
+            match.again();
+        } else if (f.equals("next")) {
+            roster();
+            match.onward();
+        } else if (f.equals("mode")) {
+            match.setLevels(!match.levels());
+        } else if (f.equals("stage")) {
+            int top = match.ladder().highest(), n = match.ladder().chosen() + d;
+            match.chooseLevel(n < 1 ? top : n > top ? 1 : n);
         } else if (f.equals("overs")) {
-            int i = match.overs() == 2 ? 0 : match.overs() == 5 ? 1 : 2;
+            int i = match.quickOvers() == 2 ? 0 : match.quickOvers() == 5 ? 1 : 2;
             match.setOvers(Match.OVER_CHOICES[(i + d + 3) % 3]);
         } else if (f.equals("level")) {
             match.setDifficulty((match.difficulty() + d + 3) % 3);

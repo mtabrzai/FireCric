@@ -1,24 +1,29 @@
 # FireCric: Boundary
 
 A cricket game for Fire TV where your phone is the bat. Stand up, hold the phone like a bat, and the
-batter on the TV does what you do. Chase the target alone, or with a friend at the other end.
+batter on the TV does what you do. Chase the target alone, or with a friend at the other end. Win, and
+the next of 12 levels opens, from a village green to the grand final.
 
-![The ball on its way](docs/images/tv-ball.jpg)
+![The ball on its way at Village Green, level 1](docs/images/tv-ball.jpg)
+
+![All twelve grounds](docs/images/tv-levels.jpg)
 
 | | |
 |---|---|
-| ![Six](docs/images/tv-six.jpg) | ![The phone app](docs/images/phone.jpg) |
+| ![A level won](docs/images/tv-won.jpg) | ![The phone app](docs/images/phone.jpg) |
 
 What it must do is written down in [`requirement.md`](requirement.md).
 
 ## Install
 
-The current apps are in [`releases/v4.0.0/`](releases/v4.0.0):
+The current apps are in [`releases/v4.1.0/`](releases/v4.1.0):
 
 | App | File | Goes on |
 |---|---|---|
 | Boundary | `boundary-tv.apk` | Fire TV or Fire TV Stick (Fire OS 5 or later) |
 | Boundary Companion | `boundary-remote.apk` | Android phone (5.0 or later) |
+
+**Coming from v4.0.0:** install over the top, on both the TV and the phone.
 
 **Coming from v3.2.0 or earlier:** uninstall the old apps from the TV and the phone first. Older
 releases were each signed with a different key, so Android refuses to install over them. From v4.0.0
@@ -31,8 +36,16 @@ Both apps must be v4. A v3 phone app cannot talk to a v4 TV app.
 1. Open **Boundary** on the TV and **Boundary Companion** on the phone, on the same Wi-Fi.
 2. Type the 6-digit code from the TV. This is only needed once.
 3. Point the phone at the TV and tap. Then hold it down like a bat until it buzzes.
-4. Choose overs, bowling and running on the phone, and press **Start the chase**.
-5. Swing as the ball reaches you. The ball goes the way you swing, in any direction.
+4. Press **Play level 1** on the phone or the TV.
+5. Swing as the ball reaches you. The ball goes the way you swing, in any direction. The ring on the
+   pitch shows where the ball will land.
+
+**Levels.** Win a match to open the next level. Each has its own ground, opponents, pitch and target,
+and each is a little harder. Winning earns one star, and two goals per level earn two more. Lost? Try
+again as often as you like. Open levels can be replayed at any time, and the TV remembers how far you
+have got.
+
+**Quick match.** Choose 2, 5 or 10 overs and easy, medium or hard bowling for a single game.
 
 **Running.** On *Auto* the batters take the safe runs. On *I tap to run* the phone becomes two big
 buttons while the ball is in play: RUN, and GO BACK. Volume up and down do the same.
@@ -55,8 +68,8 @@ listed at the top of `tools/build-apk.sh`.
 
 ```bash
 bash tools/get_fonts.sh                                                  # once
-bash tools/build-apk.sh boundary        releases/v4.0.0/boundary-tv.apk
-bash tools/build-apk.sh boundary-remote releases/v4.0.0/boundary-remote.apk
+bash tools/build-apk.sh boundary        releases/v4.1.0/boundary-tv.apk
+bash tools/build-apk.sh boundary-remote releases/v4.1.0/boundary-remote.apk
 ```
 
 Version numbers come from each app's `AndroidManifest.xml`. The signing key is never in this
@@ -66,7 +79,7 @@ it makes a new one, which cannot update apps installed with the old key.
 ## Check
 
 ```bash
-tools/verify/run.sh 3      # three full rounds, about 25 minutes
+tools/verify/run.sh 3      # three full rounds, about 35 minutes
 tools/verify/run.sh quick  # one short round
 ```
 
@@ -80,13 +93,14 @@ replace a try on a real TV and phone; [`requirement.md`](requirement.md) lists w
 |---|---|
 | `boundary/` | TV app |
 | `boundary/src/.../game/` | The match: bowling, strokes, fielding, running, scoring. No Android code |
-| `boundary/src/.../scene/` | The 3D ground, people and cameras (OpenGL ES 2.0) |
+| `boundary/src/.../game/Level.java` | The 12 levels, in one table: targets, bowling, pitches, goals |
+| `boundary/src/.../scene/` | The 3D grounds, people and cameras (OpenGL ES 2.0). `Look.java` gives each level its light and colours |
 | `boundary/src/.../Console.java` | Phones and TV remote to match |
 | `boundary-remote/` | Phone app |
 | `boundary-remote/src/.../BatTracker.java` | Turns the phone's sensors into a bat and its swings |
 | `boundary-remote/src/.../Brain.java` | Which screen shows and what each touch does |
 | `Protocol.java` | How they talk. The same file in both apps; the format is described at its top |
-| `tools/art/` | Makes the people, textures, sounds, icons and phone backdrops |
+| `tools/art/` | Makes the people, textures, grounds, sounds, icons and phone backdrops |
 | `tools/verify/` | The checks |
 | `releases/` | Every released APK |
 

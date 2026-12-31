@@ -15,9 +15,13 @@ import com.example.boundary.game.Batter;
 import com.example.boundary.game.Delivery;
 import com.example.boundary.game.Field;
 import com.example.boundary.game.Fielder;
+import com.example.boundary.game.Goal;
+import com.example.boundary.game.Ladder;
+import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
 import com.example.boundary.game.Shot;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -41,6 +45,9 @@ public class HudView extends View {
     private String code = "··· ···", tvName = "", address = "";
     private String lostPlayer = "";
     private boolean loading = true, flatView;
+    private volatile boolean curtain;
+    private float drawn;                 // how far the curtain is across
+    private long curtainAt;
     private boolean remotePlay;
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -87,6 +94,11 @@ public class HudView extends View {
         postInvalidate();
     }
 
+    /** Drawn across the picture while the next ground is still on its way. */
+    public void setCurtain(boolean on) {
+        curtain = on;
+    }
+
     /** No OpenGL: play on a large top-down map instead. */
     public void setFlatView(boolean on) {
         flatView = on;
@@ -107,7 +119,8 @@ public class HudView extends View {
     // =====================================================================
     // Menus (D-pad)
     // =====================================================================
-    private static final int START = 0, OVERS = 1, LEVEL = 2, RUN = 3, HELP = 4, HAND1 = 5, HAND2 = 6;
+    private static final String[] LEVEL_MENU = {"start", "mode", "stage", "run", "assist", "hand0", "hand1"},
+            QUICK_MENU = {"start", "mode", "overs", "level", "run", "assist", "hand0", "hand1"};
 
     private String[] items() {
         if (m.isPaused()) {
@@ -116,10 +129,10 @@ public class HudView extends View {
         }
         switch (m.phase()) {
             case LOBBY:
-                return m.players() == 2 ? new String[]{"start", "overs", "level", "run", "assist", "hand0", "hand1"}
-                        : new String[]{"start", "overs", "level", "run", "assist", "hand0"};
+                String[] all = m.levels() ? LEVEL_MENU : QUICK_MENU;
+                return m.players() == 2 ? all : Arrays.copyOf(all, all.length - 1);
             case FINISHED:
-                return new String[]{"again", "lobby"};
+                return m.resultTime() < 0f ? new String[0] : m.canGoOn() ? new String[]{"next", "again", "lobby"} : new String[]{"again", "lobby"};
             default:
                 return new String[0];
         }
@@ -186,6 +199,18 @@ public class HudView extends View {
         return w > max ? size * max / w : size;
     }
 
+    /** Shortens text that would still be too long. */
+    private String cut(String s, Typeface f, float size, float max) {
+        if (width(s, f, size) <= max) {
+            return s;
+        }
+        int n = s.length();
+        while (n > 1 && width(s.substring(0, n).trim() + "…", f, size) > max) {
+            n--;
+        }
+        return s.substring(0, n).trim() + "…";
+    }
+
     private void box(Canvas c, float x, float y, float w, float h, float rad, int col) {
         p.setStyle(Paint.Style.FILL);
         p.setColor(col);
@@ -206,6 +231,43 @@ public class HudView extends View {
         p.setStyle(Paint.Style.FILL);
         p.setColor(col);
         c.drawCircle(x, y, rad, p);
+    }
+
+    /** A five-pointed star; dim ones are still to be won. */
+    private void star(Canvas c, float x, float y, float rad, boolean on, float a) {
+        path.reset();
+        for (int i = 0; i < 10; i++) {
+            double t = Math.PI * i / 5;
+            float q = i % 2 == 0 ? rad : rad * 0.46f;
+            float px = x + (float) Math.sin(t) * q, py = y - (float) Math.cos(t) * q;
+            if (i == 0) {
+                path.moveTo(px, py);
+            } else {
+                path.lineTo(px, py);
+            }
+        }
+        path.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(alpha(on ? AMBER : 0xFF2A4A43, a));
+        c.drawPath(path, p);
+        if (!on && rad > 12f) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(2f, rad * 0.10f));
+            p.setColor(alpha(0xFF7E9A92, a));
+            c.drawPath(path, p);
+            p.setStyle(Paint.Style.FILL);
+        }
+    }
+
+    private void padlock(Canvas c, float x, float y, int col) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(3.5f);
+        p.setColor(col);
+        r.set(x - 6, y - 13, x + 6, y + 3);
+        c.drawArc(r, 180, 180, false, p);
+        p.setStyle(Paint.Style.FILL);
+        box(c, x - 10, y - 5, 20, 15, 4, col);
     }
 
     private static int alpha(int col, float a) {
@@ -245,10 +307,19 @@ public class HudView extends View {
             fieldMap(c, 960, 540, 470, false);
         }
         Match.Phase ph = m.phase();
+        long t = android.os.SystemClock.uptimeMillis();
+        drawn = curtain && !flatView ? 1f : Math.max(0f, drawn - Math.min(100, t - curtainAt) / 600f);
+        curtainAt = t;
+        if (drawn > 0f) {
+            c.drawColor(alpha(0xFF06110F, drawn));
+        }
         if (ph == Match.Phase.LOBBY) {
             lobby(c);
-        } else if (ph == Match.Phase.FINISHED) {
+        } else if (ph == Match.Phase.FINISHED && m.resultTime() >= 0f) {
             finished(c);
+        } else if (ph == Match.Phase.FINISHED) {
+            scoreBug(c);
+            banner(c, LIME, m.headline(), m.kicker(), m.detail(), ss(0f, 0.22f, m.phaseTime()));
         } else {
             scoreBug(c);
             if (!flatView) {
@@ -333,12 +404,14 @@ public class HudView extends View {
         boolean done = ph == Match.Phase.DEAD || ph == Match.Phase.BREAK;
         int over = Math.min(m.overs() - 1, done && m.balls() > 0 ? (m.balls() - 1) / 6 : m.balls() / 6);
         List<String> l = m.thisOver();
-        String who = m.bowlerName(over) + "  ·  " + m.styleName();
+        String what = "OVER " + (over + 1) + "/" + m.overs() + "  ·  " + m.styleName();
         float w = 56 + 6 * 54;
-        y = 1080 - 48 - 120;
-        box(c, x, y, w, 120, 24, PANEL);
-        text(c, who, x + 28, y + 44, semi, fit(who, semi, 26, w - 56), WILLOW);
-        y += 40;
+        y = 1080 - 48 - 152;
+        box(c, x, y, w, 152, 24, PANEL);
+        text(c, what, x + 28, y + 44, bold, fit(what, bold, 27, w - 56), WILLOW);
+        String who = (m.level() == null ? "" : "Level " + m.level().number + "  ·  ") + title(m.bowlerName(over)) + " bowls";
+        text(c, who, x + 28, y + 76, med, fit(who, med, 24, w - 56), MUTED);
+        y += 72;
         for (int i = 0; i < 6; i++) {
             float cx = x + 28 + 26 + i * 54;
             String v = i < l.size() ? l.get(i) : null;
@@ -539,33 +612,34 @@ public class HudView extends View {
         mid(c, s, cx, cy + 12, semi, size, fg);
     }
 
+    /** The big slanted band for the great moments. */
+    private void banner(Canvas c, int band, String big, String over, String under, float in) {
+        float slide = (1 - in) * 500, y = 544;
+        path.reset();
+        path.moveTo(-40 - slide, y);
+        path.lineTo(1250 - slide, y);
+        path.lineTo(1170 - slide, y + 230);
+        path.lineTo(-40 - slide, y + 230);
+        path.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(alpha(band, 0.97f));
+        c.drawPath(path, p);
+        text(c, big, 84 - slide, y + 182, bold, big.length() < 5 ? 210 : fit(big, bold, 180, 1000), INK);
+        box(c, 72 - slide, y + 246, Math.max(560, width(under, med, 34) + 64), 78, 22, PANEL_SOLID);
+        text(c, under, 104 - slide, y + 297, med, 34, WILLOW);
+        if (!over.isEmpty()) {
+            float w = width(over, bold, 30) + 48;
+            box(c, 72 - slide, y - 74, w, 60, 18, PANEL_SOLID);
+            text(c, over, 96 - slide, y - 34, bold, 30, band);
+        }
+    }
+
     private void result(Canvas c, float t) {
         String v = m.lastSymbol();
         boolean four = v.equals("4"), six = v.equals("6"), out = v.equals("W");
         float in = ss(0f, 0.22f, t);
         if (four || six || out) {
-            float slide = (1 - in) * 500;
-            int band = out ? CORAL : LIME;
-            float y = 566;
-            path.reset();
-            path.moveTo(-40 - slide, y);
-            path.lineTo(1250 - slide, y);
-            path.lineTo(1170 - slide, y + 230);
-            path.lineTo(-40 - slide, y + 230);
-            path.close();
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(alpha(band, 0.97f));
-            c.drawPath(path, p);
-            float size = out ? fit(m.headline(), bold, 180, 1000) : 210;
-            text(c, m.headline(), 84 - slide, y + 182, bold, size, INK);
-            box(c, 72 - slide, y + 246, Math.max(560, width(m.detail(), med, 34) + 64), 78, 22, PANEL_SOLID);
-            text(c, m.detail(), 104 - slide, y + 297, med, 34, WILLOW);
-            if (!m.kicker().isEmpty()) {
-                String k = m.kicker();
-                float w = width(k, bold, 30) + 48;
-                box(c, 72 - slide, y - 74, w, 60, 18, PANEL_SOLID);
-                text(c, k, 96 - slide, y - 34, bold, 30, band);
-            }
+            banner(c, out ? CORAL : LIME, m.headline(), m.kicker(), m.detail(), in);
             return;
         }
         Shot s = m.shot();
@@ -582,27 +656,52 @@ public class HudView extends View {
     // --------------------------------------------------------------- between balls
     private void intro(Canvas c) {
         float t = m.phaseTime(), in = ss(0f, 0.4f, t);
-        p.setShader(new LinearGradient(0, 560, 0, 1080, 0x00061614, 0xF2061614, Shader.TileMode.CLAMP));
+        Level v = m.level();
+        float top = v == null ? 560 : 380;
+        p.setShader(new LinearGradient(0, top, 0, 1080, new int[]{0x00061614, 0xC8061614, 0xF6061614}, new float[]{0f, 0.40f, 1f}, Shader.TileMode.CLAMP));
         p.setColor(0xFFFFFFFF);
         p.setStyle(Paint.Style.FILL);
-        c.drawRect(0, 560, 1920, 1080, p);
+        c.drawRect(0, top, 1920, 1080, p);
         p.setShader(null);
-        text(c, "THE TARGET", 96, 742, bold, 34, alpha(LIME, in));
-        text(c, String.valueOf(m.target()), 90, 926, bold, 200, alpha(WILLOW, in));
-        float x = 90 + width(String.valueOf(m.target()), bold, 200) + 50;
-        text(c, "to win from " + m.overs() * 6 + " balls", x, 846, bold, 54, alpha(WILLOW, in));
-        text(c, m.maxWickets() + " wickets in hand  ·  " + title(Match.LEVELS[m.difficulty()]) + "  ·  " + (m.autoRun() ? "Auto run" : "Manual run")
-                + (m.players() == 2 ? "  ·  Two players" : ""), x, 910, med, 34, alpha(MUTED, in));
+        if (v == null) {
+            text(c, "THE TARGET", 96, 742, bold, 34, alpha(LIME, in));
+        } else {
+            text(c, "LEVEL " + v.number + "  ·  AGAINST THE " + v.rival, 96, 606, bold, 34, alpha(LIME, in));
+            text(c, v.ground, 91, 704, bold, 100, alpha(WILLOW, in));
+            text(c, v.lesson, 96, 760, semi, fit(v.lesson, semi, 34, 1080), alpha(AMBER, in));
+            float gx = 1236, gy = 640;
+            box(c, gx, gy, 612, 236, 26, alpha(PANEL_SOLID, in));
+            text(c, "THREE STARS TO WIN", gx + 34, gy + 50, bold, 26, alpha(LIME, in));
+            for (int i = 0; i < 3; i++) {
+                star(c, gx + 52, gy + 91 + i * 50, 16, false, in);
+                String g = v.goal(i).text();
+                text(c, g, gx + 84, gy + 101 + i * 50, med, fit(g, med, 28, 500), alpha(WILLOW, in));
+            }
+        }
+        text(c, String.valueOf(m.target()), 90, v == null ? 926 : 958, bold, v == null ? 200 : 190, alpha(WILLOW, in));
+        float x = 90 + width(String.valueOf(m.target()), bold, v == null ? 200 : 190) + 50, y = v == null ? 846 : 884;
+        text(c, "to win from " + m.overs() * 6 + " balls", x, y, bold, 54, alpha(WILLOW, in));
+        text(c, m.maxWickets() + " wickets in hand  ·  " + (v == null ? title(Match.BOWLING[m.difficulty()]) : title(Level.PITCH[v.pitch])) + "  ·  "
+                + (m.autoRun() ? "Auto run" : "Manual run") + (m.players() == 2 ? "  ·  Two players" : ""), x, y + 62, med, 32, alpha(MUTED, in));
     }
 
     private void overBreak(Canvas c) {
         float in = ss(0f, 0.25f, m.phaseTime());
-        float w = 1100, h = 420, x = 960 - w / 2, y = 330 + (1 - in) * 40;
+        Level v = m.level();
+        float w = 1100, h = v == null ? 420 : 500, x = 960 - w / 2, y = (v == null ? 330 : 290) + (1 - in) * 40;
         box(c, x, y, w, h, 34, alpha(PANEL_SOLID, in));
         text(c, m.kicker(), x + 56, y + 78, bold, 30, alpha(LIME, in));
         text(c, m.headline(), x + 56, y + 160, bold, fit(m.headline(), bold, 66, w - 112), alpha(WILLOW, in));
         text(c, m.detail(), x + 56, y + 214, med, fit(m.detail(), med, 30, w - 112), alpha(MUTED, in));
         bars(c, x + 56, y + 390, w - 112, 130, in);
+        for (int i = 1; v != null && i < 3; i++) {
+            Goal g = v.goal(i);
+            float gx = x + 56 + (i - 1) * 506;
+            star(c, gx + 18, y + 440, 17, g.kind >= Goal.FOURS && g.met(m), in);
+            String say = g.text();
+            text(c, say, gx + 50, y + 438, semi, fit(say, semi, 26, 440), alpha(WILLOW, in));
+            text(c, g.progress(m), gx + 50, y + 470, med, 24, alpha(MUTED, in));
+        }
     }
 
     /** Runs per over as columns, with a tick for each over still to come. */
@@ -629,6 +728,15 @@ public class HudView extends View {
         return s.isEmpty() ? s : s.charAt(0) + s.substring(1).toLowerCase(Locale.US);
     }
 
+    /** STATION ROAD becomes Station Road. */
+    private static String name(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (String w : s.split(" ")) {
+            sb.append(sb.length() == 0 ? "" : " ").append(title(w));
+        }
+        return sb.toString();
+    }
+
     // --------------------------------------------------------------- lobby
     private void lobby(Canvas c) {
         p.setShader(new LinearGradient(0, 0, 1180, 0, new int[]{0xFF061614, 0xFA061614, 0x00061614}, new float[]{0f, 0.74f, 1f}, Shader.TileMode.CLAMP));
@@ -637,62 +745,151 @@ public class HudView extends View {
         c.drawRect(0, 0, 1180, 1080, p);
         p.setShader(null);
         float x = 72;
-        text(c, "BOUNDARY", x - 4, 128, bold, 84, LIME);
-        text(c, "Your phone is the bat. Chase the target.", x, 176, med, 30, MUTED);
+        text(c, "BOUNDARY", x - 4, 120, bold, 84, LIME);
+        text(c, "Your phone is the bat. Chase the target.", x, 166, med, 29, MUTED);
 
         // pairing
-        box(c, x, 208, 800, 190, 26, 0xF00C2723);
-        text(c, "Open Boundary Companion on your phone and enter", x + 32, 254, med, 26, MUTED);
+        box(c, x, 192, 800, 172, 26, 0xF00C2723);
+        text(c, "Open Boundary Companion on your phone and enter", x + 32, 236, med, 26, MUTED);
         p.setLetterSpacing(0.08f);
-        text(c, code, x + 28, 352, bold, 96, WILLOW);
+        text(c, code, x + 28, 330, bold, 92, WILLOW);
         p.setLetterSpacing(0f);
         if (!tvName.isEmpty()) {
-            right(c, tvName, x + 768, 318, semi, fit(tvName, semi, 28, 250), WILLOW);
-            right(c, address.isEmpty() ? "Not on Wi-Fi" : address, x + 768, 354, med, 24, address.isEmpty() ? AMBER : MUTED);
+            float size = Math.max(24, fit(tvName, semi, 28, 270));
+            right(c, cut(tvName, semi, size, 270), x + 768, 296, semi, size, WILLOW);
+            right(c, address.isEmpty() ? "Not on Wi-Fi" : address, x + 768, 332, med, 24, address.isEmpty() ? AMBER : MUTED);
         }
         // players
         for (int i = 0; i < 2; i++) {
             float px = x + i * 408;
             String n = phones == null ? null : phones.phoneName(i);
             boolean on = n != null;
-            box(c, px, 414, 392, 100, 22, on ? 0xFF14403A : 0xC80C2723);
-            dot(c, px + 36, 464, 11, on ? LIME : 0xFF46605A);
-            text(c, "PLAYER " + (i + 1), px + 64, 454, bold, 26, on ? WILLOW : MUTED);
+            box(c, px, 378, 392, 94, 22, on ? 0xFF14403A : 0xC80C2723);
+            dot(c, px + 36, 425, 11, on ? LIME : 0xFF46605A);
+            text(c, "PLAYER " + (i + 1), px + 64, 416, bold, 26, on ? WILLOW : MUTED);
             String sub = on ? n : i == 0 ? "Waiting for a phone" : "Optional second phone";
-            text(c, sub, px + 64, 490, med, fit(sub, med, 26, 300), on ? LIME : MUTED);
+            float size = Math.max(24, fit(sub, med, 26, 300));
+            text(c, cut(sub, med, size, 300), px + 64, 451, med, size, on ? LIME : MUTED);
         }
         // settings
         String[] it = items();
         String f = focused();
-        String[] lab = {"Overs", "Level", "Running", "Timing help", m.players() == 2 ? "Player 1 bats" : "You bat", "Player 2 bats"};
-        String[] val = {m.overs() + " overs", title(Match.LEVELS[m.difficulty()]), m.autoRun() ? "Auto" : "Manual", m.assist() ? "On" : "Off",
-                m.leftHanded(0) ? "Left-handed" : "Right-handed", m.leftHanded(1) ? "Left-handed" : "Right-handed"};
-        float y = 534;
+        float y = 490;
         for (int i = 1; i < it.length; i++) {
             boolean on = it[i].equals(f);
-            box(c, x, y, 800, 58, 18, on ? 0xFF1C4A43 : 0xB00C2723);
+            box(c, x, y, 800, 54, 17, on ? 0xFF1C4A43 : 0xB00C2723);
             if (on) {
-                outline(c, x, y, 800, 58, 18, 4, WILLOW);
+                outline(c, x, y, 800, 54, 17, 4, WILLOW);
             }
-            text(c, lab[i - 1], x + 32, y + 39, med, 28, on ? WILLOW : MUTED);
-            String v = val[i - 1];
+            text(c, label(it[i]), x + 32, y + 37, med, 28, on ? WILLOW : MUTED);
+            String v = value(it[i]);
             float vw = width(v, bold, 28);
-            right(c, v, x + 736, y + 39, bold, 28, on ? LIME : WILLOW);
+            right(c, v, x + 736, y + 37, bold, 28, on ? LIME : WILLOW);
             if (on) {
-                chevron(c, x + 716 - vw, y + 29, -1);
-                chevron(c, x + 762, y + 29, 1);
+                chevron(c, x + 716 - vw, y + 27, -1);
+                chevron(c, x + 762, y + 27, 1);
             }
-            y += 66;
+            y += 61;
         }
-        button(c, "START THE CHASE", x, 966, 520, true, "start".equals(f));
-        boolean any = phones != null && phones.phoneName(0) != null;
-        if (!any) {
-            text(c, "No phone? Play with this remote.", x + 556, 1018, med, 26, MUTED);
+        Level v = m.level();
+        button(c, v == null ? "START THE CHASE" : "PLAY LEVEL " + v.number, x, 940, 520, true, "start".equals(f));
+        float say = 48;
+        if (v != null) {
+            ladder(c, 950, 48, 898);
+            card(c, v, 1216, 670, 632);
+            say = 276;
+        }
+        if (phones == null || phones.phoneName(0) == null && phones.phoneName(1) == null) {
+            text(c, "No phone? Play with", x + 552, 976, med, 26, MUTED);
+            text(c, "this remote.", x + 552, 1008, med, 26, MUTED);
         } else {
-            String say = "The batter copies you. Try a swing.";
-            float w = width(say, semi, 28) + 56;
-            box(c, 1920 - 72 - w, 1080 - 48 - 64, w, 64, 32, PANEL);
-            text(c, say, 1920 - 72 - w + 28, 1080 - 48 - 22, semi, 28, WILLOW);
+            String t = "The batter copies you. Try a swing.";
+            float w = width(t, semi, 28) + 56;
+            box(c, 1920 - 72 - w, say, w, 64, 32, PANEL);
+            text(c, t, 1920 - 72 - w + 28, say + 42, semi, 28, WILLOW);
+        }
+    }
+
+    private String label(String item) {
+        return item.equals("mode") ? "Play" : item.equals("stage") ? "Level" : item.equals("overs") ? "Overs" : item.equals("level") ? "Bowling"
+                : item.equals("run") ? "Running" : item.equals("assist") ? "Timing help"
+                : item.equals("hand1") ? "Player 2 bats" : m.players() == 2 ? "Player 1 bats" : "You bat";
+    }
+
+    private String value(String item) {
+        if (item.equals("mode")) {
+            return m.levels() ? "Levels" : "Quick match";
+        } else if (item.equals("stage")) {
+            return m.level() == null ? "" : m.level().number + "  " + name(m.level().ground);
+        } else if (item.equals("overs")) {
+            return m.quickOvers() + " overs";
+        } else if (item.equals("level")) {
+            return title(Match.BOWLING[m.difficulty()]);
+        } else if (item.equals("run")) {
+            return m.autoRun() ? "Auto" : "Manual";
+        } else if (item.equals("assist")) {
+            return m.assist() ? "On" : "Off";
+        }
+        int slot = item.equals("hand1") ? 1 : m.players() == 1 ? m.striker().slot : 0;
+        return m.leftHanded(slot) ? "Left-handed" : "Right-handed";
+    }
+
+    private static final String[] PLACES = {"VILLAGE", "TOWN", "CITY", "ARENA"};
+
+    /** The way up: every level in a row, with its stars, or a lock on those still to be opened. */
+    private void ladder(Canvas c, float x, float y, float w) {
+        Ladder l = m.ladder();
+        box(c, x, y, w, 212, 28, PANEL);
+        float step = (w - 104) / (Level.COUNT - 1), cy = y + 58;
+        for (int i = 1; i < Level.COUNT; i++) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(6);
+            p.setColor(l.isOpen(i + 1) ? LIME : 0xFF2A4A43);
+            c.drawLine(x + 52 + (i - 1) * step, cy, x + 52 + i * step, cy, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 1; i <= Level.COUNT; i++) {
+            float cx = x + 52 + (i - 1) * step;
+            boolean open = l.isOpen(i), won = l.stars(i) > 0, on = i == l.chosen();
+            if (on) {
+                dot(c, cx, cy, 36, WILLOW);
+                dot(c, cx, cy, 31, INK);
+            }
+            dot(c, cx, cy, 26, won ? LIME : open ? WILLOW : 0xFF23413B);
+            if (open && !won) {
+                dot(c, cx, cy, 22, 0xFF14322D);
+            }
+            mid(c, String.valueOf(i), cx, cy + 9, bold, 26, won ? INK : open ? WILLOW : 0xFF7E9A92);
+            if (open) {
+                for (int k = 0; k < 3; k++) {
+                    star(c, cx + (k - 1) * 20, cy + 54, 10.5f, k < l.stars(i), 1f);
+                }
+            } else {
+                padlock(c, cx, cy + 54, 0xFF5E7B73);
+            }
+        }
+        for (int i = 0; i < 4; i++) {
+            float a = x + 52 + i * 3 * step - 24, b = a + 2 * step + 48;
+            boolean open = l.isOpen(i * 3 + 1);
+            box(c, a, y + 140, b - a, 4, 2, open ? 0xFF4F7F73 : 0xFF23413B);
+            mid(c, PLACES[i], (a + b) / 2, y + 180, semi, 24, open ? WILLOW : 0xFF7E9A92);
+        }
+    }
+
+    /** The chosen level: where, against whom, and what earns its stars. */
+    private void card(Canvas c, Level v, float x, float y, float w) {
+        box(c, x, y, w, 362, 28, PANEL_SOLID);
+        text(c, "LEVEL " + v.number, x + 34, y + 52, bold, 28, LIME);
+        right(c, Level.PITCH[v.pitch], x + w - 34, y + 52, semi, 24, v.pitch == Level.TRUE ? MUTED : AMBER);
+        text(c, v.ground, x + 32, y + 116, bold, fit(v.ground, bold, 58, w - 64), WILLOW);
+        String vs = "Against the " + name(v.rival) + ", " + v.wickets + " wickets in hand";
+        text(c, vs, x + 34, y + 156, med, fit(vs, med, 27, w - 68), MUTED);
+        text(c, "Chase " + v.target + " from " + v.balls() + " balls", x + 34, y + 206, bold, 36, WILLOW);
+        for (int i = 0; i < 3; i++) {
+            float ly = y + 246 + i * 38;
+            star(c, x + 48, ly, 14, false, 1f);
+            String g = v.goal(i).text();
+            text(c, g, x + 76, ly + 10, med, fit(g, med, 27, w - 110), WILLOW);
         }
     }
 
@@ -709,44 +906,117 @@ public class HudView extends View {
 
     // --------------------------------------------------------------- full time
     private void finished(Canvas c) {
-        float in = ss(0f, 0.5f, m.phaseTime());
+        float t = m.resultTime(), in = ss(0f, 0.5f, t);
         c.drawColor(alpha(0xD6061614, in));
         boolean won = m.won();
-        text(c, m.kicker(), 96, 150, bold, 32, won ? LIME : CORAL);
-        text(c, m.headline(), 90, 300, bold, 160, WILLOW);
-        text(c, m.detail(), 96, 362, med, 36, MUTED);
+        Level v = m.level();
+        text(c, m.kicker(), 96, 112, bold, 32, won ? LIME : CORAL);
+        boolean stars = v != null && won;
+        text(c, m.headline(), 90, 240, bold, fit(m.headline(), bold, 140, stars ? 640 : 1060), WILLOW);
+        for (int i = 0; stars && i < 3; i++) {
+            // each star lands with a little bounce
+            float k = (t - Match.STAR_AT[i]) / 0.32f;
+            boolean on = m.star(i) && k > 0f;
+            float pop = on && k < 1f ? 1f + 0.55f * (float) Math.sin(Math.PI * k) : 1f;
+            star(c, 830 + i * 124, 194, 54 * pop, on, in);
+        }
+        text(c, m.detail(), 96, 300, med, fit(m.detail(), med, 34, 1060), MUTED);
 
-        text(c, m.runs() + "/" + m.wickets(), 96, 488, bold, 84, won ? LIME : WILLOW);
-        float sx = 96 + width(m.runs() + "/" + m.wickets(), bold, 84) + 28;
-        text(c, "from " + m.oversText() + " overs", sx, 456, med, 30, MUTED);
-        text(c, "chasing " + m.target(), sx, 492, med, 30, MUTED);
+        String sc = m.runs() + "/" + m.wickets();
+        text(c, sc, 94, 412, bold, 84, won ? LIME : WILLOW);
+        float sx = 96 + width(sc, bold, 84) + 26;
+        text(c, "from " + m.oversText() + " overs", sx, 380, med, 28, MUTED);
+        text(c, "chasing " + m.target(), sx, 414, med, 28, MUTED);
 
-        String[] l = {"FOURS", "SIXES", "LONGEST SIX", "RUN OUTS"};
-        String[] v = {"" + m.fours(), "" + m.sixes(), m.longest() == 0 ? "–" : m.longest() + " m", "" + m.runOuts()};
-        for (int i = 0; i < 4; i++) {
-            float x = 96 + i * 232;
-            box(c, x, 530, 216, 124, 22, PANEL_SOLID);
-            text(c, l[i], x + 24, 574, semi, 24, MUTED);
-            text(c, v[i], x + 24, 630, bold, 44, WILLOW);
+        float y = 664;
+        if (v != null) {
+            for (int i = 0; i < 3; i++) {
+                Goal g = v.goal(i);
+                float ly = 472 + i * 50;
+                boolean got = won && m.star(i);
+                star(c, 114, ly, 18, got, in);
+                String say = g.brief();
+                text(c, say, 148, ly + 10, med, fit(say, med, 28, 380), got ? WILLOW : MUTED);
+                if (!got && i > 0 || !won && i == 0) {
+                    right(c, i == 0 ? "not yet" : g.progress(m), 640, ly + 10, med, 24, MUTED);
+                }
+            }
+        } else {
+            String[] l = {"FOURS", "SIXES", "LONGEST", "RUN OUTS"};
+            String[] n = {"" + m.fours(), "" + m.sixes(), m.longest() == 0 ? "–" : m.longest() + " m", "" + m.runOuts()};
+            for (int i = 0; i < 4; i++) {
+                float x = 96 + i % 2 * 280, by = 444 + i / 2 * 84;
+                box(c, x, by, 264, 72, 18, PANEL_SOLID);
+                text(c, l[i], x + 22, by + 45, semi, 24, MUTED);
+                right(c, n[i], x + 244, by + 49, bold, 36, WILLOW);
+            }
         }
         // batting card: whoever has faced a ball
-        float y = 714;
         int row = 0;
         for (Batter b : m.battingOrder()) {
-            if (b.balls == 0 && !b.out && b != m.striker() && b != m.nonStriker() || row >= 4) {
+            if (b.balls == 0 && !b.out && b != m.striker() && b != m.nonStriker() || row >= 5) {
                 continue;
             }
             text(c, b.name, 96, y, semi, 30, b.out ? MUTED : WILLOW);
-            text(c, b.out ? title(b.howOut) : "not out", 330, y, med, 26, MUTED);
-            right(c, String.valueOf(b.runs), 640, y, bold, 32, WILLOW);
-            text(c, "(" + b.balls + ")", 654, y, reg, 26, MUTED);
+            text(c, b.out ? title(b.howOut) : "not out", 300, y, med, 26, MUTED);
+            right(c, String.valueOf(b.runs), 562, y, bold, 32, WILLOW);
+            text(c, "(" + b.balls + ")", 574, y, reg, 26, MUTED);
             row++;
             y += 48;
         }
+        overs(c, 716, 370, 440);
+        wagonWheel(c, 1545, 428, 272);
+
         String f = focused();
-        button(c, "PLAY AGAIN", 96, 946, 380, true, "again".equals(f));
-        button(c, "MAIN MENU", 506, 946, 340, false, "lobby".equals(f));
-        wagonWheel(c, 1440, 500, 330);
+        boolean on = m.canGoOn();
+        float x = 96;
+        if (on) {
+            button(c, "NEXT LEVEL", x, 944, 380, true, "next".equals(f));
+            x += 410;
+        }
+        button(c, won || v == null ? "PLAY AGAIN" : "TRY AGAIN", x, 944, 340, !on, "again".equals(f));
+        button(c, "MAIN MENU", x + 370, 944, 320, false, "lobby".equals(f));
+        if (v != null && !v.last()) {
+            Level n = Level.get(v.number + 1);
+            boolean open = m.ladder().isOpen(n.number);
+            String a = open ? "LEVEL " + n.number + " IS OPEN" : "WIN HERE TO OPEN LEVEL " + n.number;
+            String b = name(n.ground) + ", against the " + name(n.rival);
+            text(c, a, 1273, 976, bold, 28, open ? LIME : MUTED);
+            text(c, b, 1273, 1014, med, fit(b, med, 28, 575), WILLOW);
+        } else if (v != null && won) {
+            text(c, "ALL " + Level.COUNT + " LEVELS WON", 1273, 976, bold, 28, LIME);
+            text(c, m.ladder().total() + " of " + Level.COUNT * 3 + " stars collected", 1273, 1014, med, 28, WILLOW);
+        }
+    }
+
+    /** The innings over by over, with the kind of bowling faced in each. */
+    private void overs(Canvas c, float x, float y, float w) {
+        text(c, "OVER BY OVER", x, y, bold, 26, LIME);
+        int n = m.oversBowled(), most = 8;
+        for (int i = 0; i < n; i++) {
+            most = Math.max(most, m.overRuns(i));
+        }
+        float step = Math.min(56, 520f / Math.max(1, m.overs()));
+        y += 12;
+        for (int i = 0; i < n; i++) {
+            y += step;
+            int got = m.overRuns(i), out = m.overWickets(i);
+            text(c, String.valueOf(i + 1), x, y, bold, 26, MUTED);
+            text(c, m.styleOf(i), x + 42, y, semi, 26, WILLOW);
+            float room = 146;
+            box(c, x + 170, y - 18, room, 18, 9, 0xFF14322D);
+            if (got > 0) {
+                box(c, x + 170, y - 18, Math.max(18, room * got / most), 18, 9, LIME);
+            }
+            right(c, String.valueOf(got), x + 366, y, bold, 30, WILLOW);
+            for (int k = 0; k < Math.min(3, out); k++) {
+                dot(c, x + 392 + k * 24, y - 9, 9, CORAL);
+            }
+        }
+        if (m.wickets() > 0) {
+            dot(c, x + 210, y + 38, 7, CORAL);
+            text(c, "a wicket", x + 226, y + 46, med, 24, MUTED);
+        }
     }
 
     /** Every scoring shot of the innings, all the way round the wicket. */
@@ -779,12 +1049,15 @@ public class HudView extends View {
         box(c, cx - 2.5f * k, cy - 11f * k, 5f * k, 22f * k, 3, 0xFFD9BE86);
         float y = cy + rad + 66;
         int[] col = {0xCCF6F8EE, LIME, CORAL};
-        String[] t = {"1, 2, 3", "Fours", "Sixes"};
-        float x = cx - 250;
+        String[] t = {"1, 2, 3", m.fours() + (m.fours() == 1 ? " four" : " fours"), m.sixes() + (m.sixes() == 1 ? " six" : " sixes")};
+        float x = cx - 262;
         for (int i = 0; i < 3; i++) {
             box(c, x, y - 14, 40, 10, 5, col[i]);
             text(c, t[i], x + 54, y, semi, 28, WILLOW);
-            x += 190;
+            x += 184;
+        }
+        if (m.longest() > 0) {
+            mid(c, "Longest six " + m.longest() + " m", cx, y + 46, med, 28, MUTED);
         }
         mid(c, "YOUR SHOTS", cx, cy - rad - 34, bold, 30, LIME);
     }

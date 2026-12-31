@@ -25,13 +25,15 @@ public final class Delivery {
     public float tBat;              // path time at BAT_Z
     public float tStumps;
     public BallPath path;
+    private float grip = 0.055f;    // how sharply it can turn off the pitch
+    private float lively;           // extra bounce
 
     public boolean hitsStumps() {
         return Math.abs(stumpX) < Field.STUMP_HALF + BallPath.R * 0.8f && stumpY < Field.STUMP_H + BallPath.R * 0.5f;
     }
 
-    /** hand: +1 right-handed striker, -1 left-handed. */
-    static Delivery bowl(int style, int hand, int difficulty, Random r) {
+    /** hand: +1 right-handed striker, -1 left-handed; ground: one of the pitches in Level. */
+    static Delivery bowl(int style, int hand, float skill, float pace, int ground, Random r) {
         Delivery d = new Delivery();
         d.style = style;
         d.spin = style == SPIN;
@@ -112,12 +114,25 @@ public final class Delivery {
             kph *= 0.96f;
             dev = 0f;
         }
+        kph *= d.spin ? 0.5f + 0.5f * pace : pace;
+        // what the pitch does for the bowler
+        d.grip = d.spin ? 0.13f : 0.055f;
+        if (ground == Level.DRY) {
+            dev *= d.spin ? 1.45f : 1.15f;
+            d.grip *= d.spin ? 1.35f : 1.1f;
+        } else if (ground == Level.GREEN && !d.spin) {
+            dev = dev * 1.7f + (d.bounces ? s * rnd(r, 0.04f, 0.14f) : 0f);
+            d.grip *= 1.5f;
+        } else if (ground == Level.HARD) {
+            d.lively = 0.11f;
+            kph *= 1.03f;
+        }
         d.kph = Math.round(kph);
 
         // line at the stumps: on the wickets, outside off, or down leg
         float q = r.nextFloat();
         float line;
-        float on = difficulty == 0 ? 0.30f : 0.38f;
+        float on = 0.30f + 0.08f * Shot.clamp(skill, 0f, 1f);
         if (q < on) {
             line = rnd(r, -0.09f, 0.10f);
         } else if (q < 0.86f) {
@@ -176,7 +191,7 @@ public final class Delivery {
                     p.firstBounce = i + 1;
                     d.pitchX = x;
                     d.pitchZ = z;
-                    float e = d.spin ? 0.66f : 0.60f + 0.05f * r.nextFloat();
+                    float e = d.lively + (d.spin ? 0.66f : 0.60f + 0.05f * r.nextFloat());
                     // back-of-a-length balls lose more of their bounce, so bouncers stay hittable
                     float dig = d.spin ? 0f : Math.max(0f, Math.min(1f, (1.6f - z) / 2.6f));
                     vy = -vy * (e - 0.13f * dig) + (d.spin ? 0.25f : 0.55f - 0.45f * dig);
@@ -184,7 +199,7 @@ public final class Delivery {
                     float t = Math.max(0.03f, (Field.STUMPS_Z - z) / vz);
                     vx = (sx - x) / t;
                     // a ball can only turn so far off the pitch
-                    float max = vz * (d.spin ? 0.13f : 0.055f);
+                    float max = vz * d.grip;
                     float straight = (px - rx) / toAim * vz;
                     vx = Math.max(straight - max, Math.min(straight + max, vx));
                 } else {

@@ -191,7 +191,22 @@ def boards():
     save(a, "boards.jpg")
 
 
-def sky(w=2048, h=512):
+# Elevation in degrees at each height of a sky picture: most of the rows go to the part just
+# above the horizon, which is what the cameras see. Stadium.skyDome uses the same table.
+SKY_V, SKY_DEG = (0.0, 0.06, 0.24, 0.47, 0.72, 1.0), (78.0, 62.0, 38.0, 20.0, 8.0, -2.0)
+
+
+def dome(a, h=512):
+    """Resamples a panorama painted evenly from 78 degrees up down to 2 below the horizon."""
+    H = a.shape[0]
+    y = (78 - np.interp((np.arange(h) + 0.5) / h, SKY_V, SKY_DEG)) / 80 * H - 0.5
+    y = np.clip(y, 0, H - 1.001)
+    i = y.astype(int)
+    f = (y - i)[:, None, None]
+    return a[i] * (1 - f) + a[i + 1] * f
+
+
+def sky(w=2048, h=912):
     """Dusk panorama: v = 0 zenith-ish, 1 horizon."""
     v = (np.arange(h) + 0.5) / h
     stops = [(0.0, (8, 14, 38)), (0.35, (20, 34, 78)), (0.62, (62, 66, 122)), (0.80, (148, 98, 128)), (0.92, (232, 142, 104)), (1.0, (255, 186, 116))]
@@ -209,7 +224,7 @@ def sky(w=2048, h=512):
     for _ in range(520):
         x, y = rng.integers(0, w), int(rng.random() ** 1.6 * h * 0.55)
         a[y, x] += 150 * rng.random() * (1 - cl[y, x])
-    save(a, "sky.jpg")
+    save(dome(a), "sky.jpg")
 
 
 def glow(size=128):

@@ -137,6 +137,148 @@ public class LookTest {
         }
     }
 
+    /** Fixed camera behind the bat, as during play. */
+    static final float[] MAIN = {0.62f, 1.92f, 14.35f, 0.10f, 0.42f, -2.0f, 34.5f};
+
+    // ------------------------------------------------------------- where the ball will land
+    static void marker(long seed) throws Exception {
+        int[] right = new int[2], tried = new int[2];
+        String far = "";
+        for (int g = 0; g < 500 && (tried[0] < 6 || tried[1] < 2); g++) {
+            m.toLobby();
+            m.setLevels(false);
+            m.setOvers(2);
+            m.start();
+            Bot idle = new Bot(m, seed + g, 20, 1, false, 0);
+            idle.fixedPower = 0.1;
+            until(idle, 20, new When() {
+                @Override
+                public boolean now() {
+                    return m.phase() == Match.Phase.DELIVERY && m.approach() > 0.30f;
+                }
+            });
+            int k = m.delivery().bounces ? 0 : 1;
+            if (tried[k] >= (k == 0 ? 6 : 2)) {
+                continue;
+            }
+            tried[k]++;
+            for (int i = 0; i < 12; i++) {
+                scene.draw(t);                               // lets the camera arrive
+            }
+            BufferedImage on = frame(k == 0 && tried[0] == 1 ? "7_marker" : k == 1 && tried[1] == 1 ? "7_marker_full" : null);
+            on = frame(null);
+            scene.marks = false;
+            BufferedImage off = frame(null);
+            scene.marks = true;
+            int x0 = W, x1 = 0, y0 = H, y1 = 0, n = 0;
+            for (int y = H * 42 / 100; y < H; y++) {             // below the crowd, where cameras flash
+                for (int x = 0; x < W; x++) {
+                    int p = on.getRGB(x, y), q = off.getRGB(x, y);
+                    if (Math.abs((p >> 16 & 255) - (q >> 16 & 255)) + Math.abs((p >> 8 & 255) - (q >> 8 & 255)) > 40) {
+                        x0 = Math.min(x0, x);
+                        x1 = Math.max(x1, x);
+                        y0 = Math.min(y0, y);
+                        y1 = Math.max(y1, y);
+                        n++;
+                    }
+                }
+            }
+            float[] want = m.delivery().bounces ? scene.onScreen(m.delivery().pitchX, 0.03f, m.delivery().pitchZ) : scene.onScreen(m.delivery().batX, m.delivery().batY, 8.15f);
+            // the spot is inside the ring, though the bat or a leg may hide some of it
+            boolean in = n > 60 && want[0] * W > x0 - 4 && want[0] * W < x1 + 4 && want[1] * H > y0 - 4 && want[1] * H < y1 + 4 && x1 - x0 < W / 3;
+            right[k] += in ? 1 : 0;
+            far += in ? "" : String.format(" %s %d points, %d-%d by %d-%d, should be round %.0f, %.0f;", m.delivery().length, n, x0, x1, y0, y1, want[0] * W, want[1] * H);
+        }
+        Check.that("R1", "a marker shows where the ball will land, and hangs in the air for a full toss", right[0] == tried[0] && tried[0] >= 6 && right[1] == tried[1] && tried[1] >= 1, right[0] + " of " + tried[0] + " bouncing, " + right[1] + " of " + tried[1] + " full" + far);
+    }
+
+    // ------------------------------------------------------------- a ground for every level
+    static void levels() throws Exception {
+        m.toLobby();
+        m.setLevels(true);
+        int n = com.example.boundary.game.Level.COUNT, fine = 0, longest = 0, kept = 0, errors = 0;
+        BufferedImage[] f = new BufferedImage[n + 1];
+        StringBuilder bad = new StringBuilder();
+        for (int v = 1; v <= n; v++) {
+            m.toLobby();
+            m.loadLadder("333333333333:" + v);
+            // as in the app: the next ground is fetched in the background while drawing goes on
+            int frames = 0;
+            do {
+                step(null);
+                scene.draw(t);
+                Thread.sleep(5);
+            } while (scene.arriving() && ++frames < 3000);
+            longest = Math.max(longest, frames);
+            m.start();
+            go(1.2, null);
+            scene.still = MAIN;
+            f[v] = frame(null);
+            frame("8_level" + (v < 10 ? "0" : "") + v);
+            scene.still = null;
+            double[] s = stats(f[v]);
+            errors += GLES20.glGetError() == 0 ? 0 : 1;
+            boolean ok = !scene.arriving() && s[0] > 28 && s[0] < 200 && s[1] > 22 && s[2] > 150;
+            fine += ok ? 1 : 0;
+            if (!ok) {
+                bad.append(String.format(" level %d: %.0f/%.0f/%.0f", v, s[0], s[1], s[2]));
+            }
+            java.lang.reflect.Field l = Scene.class.getDeclaredField("local");
+            l.setAccessible(true);
+            kept = Math.max(kept, ((java.util.Map<?, ?>) l.get(scene)).size());
+        }
+        Check.that("R11", "every level is drawn at its own ground", fine == n && errors == 0, fine + " of " + n + ", GL errors " + errors + bad);
+        double least = 999;
+        String pair = "";
+        for (int i = 1; i <= n; i++) {
+            for (int j = 1; j < i; j++) {
+                double d = 0;
+                int c = 0;
+                for (int y = 0; y < H * 0.40; y += 3) {
+                    for (int x = 0; x < W; x += 3) {
+                        int p = f[i].getRGB(x, y), q = f[j].getRGB(x, y);
+                        d += Math.abs((p >> 16 & 255) - (q >> 16 & 255)) + Math.abs((p >> 8 & 255) - (q >> 8 & 255)) + Math.abs((p & 255) - (q & 255));
+                        c += 3;
+                    }
+                }
+                if (d / c < least) {
+                    least = d / c;
+                    pair = j + " and " + i;
+                }
+            }
+        }
+        Check.that("R11", "no two levels look the same", least > 9, String.format("most alike: %s, %.0f of 255 apart", pair, least));
+        Check.that("R1", "the next ground loads in the background, and the last one is cleared away", longest < 3000 && kept <= 4, "at most " + kept + " large pictures held");
+
+        // changing one's mind half way must not leave the wrong ground
+        m.toLobby();
+        m.loadLadder("333333333333:2");
+        for (int i = 0; i < 25; i++) {
+            step(null);
+            scene.draw(t);
+        }
+        m.chooseLevel(9);
+        int frames = 0;
+        do {
+            step(null);
+            scene.draw(t);
+            Thread.sleep(5);
+        } while (scene.arriving() && ++frames < 3000);
+        java.lang.reflect.Field k = Scene.class.getDeclaredField("look"), num = Class.forName("com.example.boundary.scene.Look").getDeclaredField("number");
+        k.setAccessible(true);
+        num.setAccessible(true);
+        Check.that("R11", "flicking quickly through the levels ends at the right ground", num.get(k.get(scene)).equals(9) && GLES20.glGetError() == 0, "level " + num.get(k.get(scene)));
+        // and back to a quick match, in the big stadium
+        m.setLevels(false);
+        frames = 0;
+        do {
+            step(null);
+            scene.draw(t);
+            Thread.sleep(5);
+        } while (scene.arriving() && ++frames < 3000);
+        Check.that("R1", "a quick match is played in the big stadium", num.get(k.get(scene)).equals(0), "");
+    }
+
     public static void main(String[] a) throws Exception {
         out = a[0];
         long seed = Long.parseLong(a[1]);
@@ -247,11 +389,13 @@ public class LookTest {
         until(bot, 2000, new When() {
             @Override
             public boolean now() {
-                return m.phase() == Match.Phase.FINISHED && m.phaseTime() > 1f;
+                return m.resultTime() > 1f;
             }
         });
         settle(bot);
         look("6_end", "the result and every shot played");
+        marker(seed);
+        levels();
         Check.done("look seed " + seed);
     }
 }

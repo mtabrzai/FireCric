@@ -533,36 +533,142 @@ public class PhoneUiView extends View {
     private void menu(Canvas c) {
         backdrop(c, home, 0.70f, 0, 0);
         boolean two = b.get("players").equals("2");
-        badge(c, M, 48);
-        text(c, "Player " + b.player(), M + 56, 69, semi, 17, WILLOW);
+        boolean older = b.get("set_mode").isEmpty();              // a TV app from before there were levels
+        boolean levels = b.get("set_mode").equals("levels");
+        badge(c, M, 44);
+        text(c, "Player " + b.player(), M + 56, 65, semi, 17, WILLOW);
         String tv = b.tvName();
         float ts = fit(tv, med, 15, 170);
-        text(c, tv, W - M - width(tv, med, ts), 69, med, ts, LIME);
-        float spare = Math.max(0, H - 700), y = 118 + spare * 0.12f;
-        text(c, "Chase the target", M, y, bold, 32, WILLOW);
+        text(c, tv, W - M - width(tv, med, ts), 65, med, ts, LIME);
+        // whatever height is left over is shared out between the blocks
+        float spare = Math.max(0, H - 700), gap = 12 + spare * 0.07f, y = 100 + spare * 0.10f;
+        if (spare > 70 || !levels) {
+            text(c, levels ? "Win to move up" : "Chase the target", M, y + 6, bold, 30, WILLOW);
+            y += 32;
+        }
         String sub = !b.hasMotion() ? "This phone can't sense movement. Bat with the TV remote and call the runs here."
                 : two ? "Two players, batting together as partners." : "Playing alone. A friend can join with the same code.";
-        float end = para(c, sub, M, y + 25, W - 2 * M, med, 15.5f, 20, MUTED, false);
-        y = end + 6 + spare * 0.05f;
-        float step = 74 + Math.min(12, spare * 0.07f);
-        seg(c, "Overs", "overs", new String[]{"2", "5", "10"}, new String[]{"2", "5", "10"}, y);
-        seg(c, "Bowling", "level", new String[]{"0", "1", "2"}, new String[]{"Easy", "Medium", "Hard"}, y + step);
-        seg(c, "Running", "run", new String[]{"auto", "manual"}, new String[]{"Auto", "I tap to run"}, y + step * 2);
-        seg(c, "Timing help", "assist", new String[]{"1", "0"}, new String[]{"On", "Off"}, y + step * 3);
-        seg(c, "You bat", "hand", new String[]{"R", "L"}, new String[]{"Right-handed", "Left-handed"}, y + step * 4);
-        float by = Math.min(H - 60 - 64, y + step * 5 + 8 + spare * 0.2f);
-        button(c, "start", "START THE CHASE", M, by, W - 2 * M, 60, LIME, INK);
-        if (b.hasMotion()) {
-            link(c, "reaim", "Set up the bat again", W * 0.29f, H - 24);
-            link(c, "other", "Change TV", W * 0.80f, H - 24);
-        } else {
-            link(c, "other", "Change TV", W / 2, H - 24);
+        y = para(c, sub, M, y, W - 2 * M, med, 14.5f, 19, MUTED, false) - 12 + gap * 0.5f;
+        if (!older) {
+            choice(c, "mode", new String[]{"levels", "quick"}, new String[]{"Levels", "Quick match"}, y);
+            y += 44 + gap;
         }
+        if (levels) {
+            y = grid(c, y) + gap;
+            y = level(c, y) + gap;
+        } else {
+            seg(c, "Overs", "overs", new String[]{"2", "5", "10"}, new String[]{"2", "5", "10"}, y);
+            seg(c, "Bowling", "level", new String[]{"0", "1", "2"}, new String[]{"Easy", "Medium", "Hard"}, y + 76);
+            y += 152 + gap;
+        }
+        float w = (W - 2 * M - 16) / 3;
+        flip(c, "run", "Running", new String[]{"auto", "manual"}, new String[]{"Auto", "I tap RUN"}, M, y, w);
+        flip(c, "assist", "Timing help", new String[]{"1", "0"}, new String[]{"On", "Off"}, M + w + 8, y, w);
+        flip(c, "hand", "You bat", new String[]{"R", "L"}, new String[]{"Right-handed", "Left-handed"}, M + 2 * (w + 8), y, w);
+        y += 58 + gap;
+        float by = Math.min(H - 60 - 58, y + (levels ? 0 : 20 + spare * 0.2f));
+        button(c, "start", levels ? "PLAY LEVEL " + b.get("stage") : "START THE CHASE", M, by, W - 2 * M, 60, LIME, INK);
+        if (b.hasMotion()) {
+            link(c, "reaim", "Set up the bat again", W * 0.29f, H - 20);
+            link(c, "other", "Change TV", W * 0.80f, H - 20);
+        } else {
+            link(c, "other", "Change TV", W / 2, H - 20);
+        }
+    }
+
+    /** All the levels: stars for those won, a lock on those still to be opened. */
+    private float grid(Canvas c, float y) {
+        String l = b.get("ladder");
+        int at = (int) num(b.get("stage")), cols = 6;
+        float each = (W - 2 * M + 6) / cols, w = each - 6, h = 56;
+        for (int i = 0; i < l.length(); i++) {
+            float x = M + i % cols * each, yy = y + i / cols * (h + 6);
+            int stars = l.charAt(i) - '0';
+            boolean open = i == 0 || l.charAt(i - 1) > '0', on = i + 1 == at;
+            box(c, x, yy, w, h, 13, on ? LIME : open ? 0xF01C4A43 : 0xB00C2723);
+            mid(c, String.valueOf(i + 1), x + w / 2, yy + 28, bold, 20, on ? INK : open ? WILLOW : 0xFF7E9A92);
+            if (open) {
+                for (int k = 0; k < 3; k++) {
+                    star(c, x + w / 2 + (k - 1) * 14, yy + 42, 6.5f, k < stars, on);
+                }
+                hit("stage:" + (i + 1), x - 3, yy - 3, w + 6, h + 6, ON_UP);
+            } else {
+                padlock(c, x + w / 2, yy + 43, 0xFF6B857D);
+            }
+        }
+        return y + (l.length() + cols - 1) / cols * (h + 6) - 6;
+    }
+
+    /** What the chosen level asks for. */
+    private float level(Canvas c, float y) {
+        float w = W - 2 * M;
+        box(c, M, y, w, 140, 18, PANEL);
+        String g = b.get("ground");
+        text(c, g, M + 18, y + 33, bold, fit(g, bold, 23, w - 36), WILLOW);
+        text(c, "Against the " + name(b.get("rival")), M + 18, y + 54, med, 14.5f, MUTED);
+        text(c, "Chase " + b.get("chase"), M + 18, y + 80, bold, 18.5f, LIME);
+        for (int i = 1; i <= 2; i++) {
+            String t = b.get("goal" + i);
+            star(c, M + 26, y + 77 + i * 23, 8, false, false);
+            text(c, t, M + 42, y + 82 + i * 23, med, fit(t, med, 15, w - 60), WILLOW);
+        }
+        return y + 140;
+    }
+
+    /** STATION ROAD becomes Station Road. */
+    private static String name(String s) {
+        StringBuilder sb = new StringBuilder();
+        for (String w : s.split(" ")) {
+            sb.append(sb.length() == 0 ? "" : " ").append(w.isEmpty() ? w : w.charAt(0) + w.substring(1).toLowerCase(java.util.Locale.US));
+        }
+        return sb.toString();
+    }
+
+    private void star(Canvas c, float x, float y, float rad, boolean won, boolean onLime) {
+        path.reset();
+        for (int i = 0; i < 10; i++) {
+            double t = Math.PI * i / 5;
+            float q = i % 2 == 0 ? rad : rad * 0.46f;
+            float px = x + (float) Math.sin(t) * q, py = y - (float) Math.cos(t) * q;
+            if (i == 0) {
+                path.moveTo(px, py);
+            } else {
+                path.lineTo(px, py);
+            }
+        }
+        path.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(won ? onLime ? INK : AMBER : onLime ? 0x33061614 : 0x44F6F8EE);
+        c.drawPath(path, p);
+    }
+
+    private void padlock(Canvas c, float x, float y, int col) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2);
+        p.setColor(col);
+        r.set(x - 4, y - 8, x + 4, y + 2);
+        c.drawArc(r, 180, 180, false, p);
+        p.setStyle(Paint.Style.FILL);
+        box(c, x - 6.5f, y - 3, 13, 10, 2.5f, col);
+    }
+
+    /** A setting with two values: a tap changes it. */
+    private void flip(Canvas c, String key, String label, String[] vals, String[] names, float x, float y, float w) {
+        boolean first = !vals[1].equals(b.get("set_" + key));
+        String act = "set:" + key + ":" + vals[first ? 1 : 0], v = names[first ? 0 : 1];
+        box(c, x, y, w, 58, 14, pressed(act) ? 0xFF2F6A5E : PANEL);
+        text(c, label, x + 12, y + 23, med, 13.5f, MUTED);
+        text(c, v, x + 12, y + 45, bold, fit(v, bold, 16.5f, w - 22), LIME);
+        hit(act, x, y, w, 58, ON_UP);
     }
 
     private void seg(Canvas c, String label, String key, String[] vals, String[] names, float y) {
         text(c, label, M, y + 12, semi, 14.5f, MUTED);
-        float x = M, w = W - 2 * M, h = 44, yy = y + 20, each = w / vals.length;
+        choice(c, key, vals, names, y + 20);
+    }
+
+    private void choice(Canvas c, String key, String[] vals, String[] names, float yy) {
+        float x = M, w = W - 2 * M, h = 44, each = w / vals.length;
         box(c, x, yy, w, h, 14, PANEL);
         String now = b.get("set_" + key);
         for (int i = 0; i < vals.length; i++) {
@@ -609,9 +715,18 @@ public class PhoneUiView extends View {
         backdrop(c, bat, 0.84f, 0, 0);
         float y = H * 0.38f;
         if (sc.equals("INTRO")) {
-            mid(c, "THE TARGET", W / 2, y, bold, 18, LIME);
-            mid(c, b.get("target"), W / 2, y + 124, bold, 130, WILLOW);
-            para(c, b.get("detail"), W / 2, y + 172, W - 70, med, 18, 26, MUTED, true);
+            String g = b.get("ground");
+            if (g.isEmpty()) {
+                mid(c, "THE TARGET", W / 2, y, bold, 18, LIME);
+            } else {
+                mid(c, "LEVEL " + b.get("stage"), W / 2, y - 66, bold, 18, LIME);
+                mid(c, g, W / 2, y - 26, bold, fit(g, bold, 34, W - 48), WILLOW);
+            }
+            mid(c, b.get("target"), W / 2, y + 124, bold, 130, g.isEmpty() ? WILLOW : LIME);
+            float e = para(c, b.get("detail"), W / 2, y + 172, W - 70, med, 18, 26, MUTED, true);
+            if (!g.isEmpty()) {
+                para(c, b.get("tip"), W / 2, e + 18, W - 70, semi, 18, 26, AMBER, true);
+            }
             return;
         }
         scoreRow(c);
@@ -754,14 +869,33 @@ public class PhoneUiView extends View {
 
     private void finished(Canvas c) {
         backdrop(c, home, 0.66f, 0, 0);
-        String h = b.get("headline");
-        boolean won = h.equals("YOU WIN");
-        float y = H * 0.34f;
-        text(c, b.get("score") + "  chasing " + b.get("target"), M, y - 62, semi, 19, won ? LIME : 0xFFFFB09C);
-        text(c, h, M - 2, y, bold, fit(h, bold, 64, W - 2 * M), WILLOW);
-        para(c, b.get("detail"), M, y + 38, W - 2 * M, med, 18, 26, MUTED, false);
-        float by = H - 48 - 60;
-        button(c, "lobby", "CHANGE SETTINGS", M, by, W - 2 * M, 60, 0xFF14322D, WILLOW);
-        button(c, "again", "PLAY AGAIN", M, by - 74, W - 2 * M, 60, LIME, INK);
+        String h = b.get("headline"), ground = b.get("ground"), next = b.get("onward"), stars = b.get("stars");
+        boolean level = !ground.isEmpty();
+        boolean won = level || !b.get("won").isEmpty() ? b.is("won") : h.equals("YOU WIN");
+        float y = level ? 158 + Math.max(0, H - 700) * 0.42f : H * 0.34f;
+        if (level) {
+            text(c, "LEVEL " + b.get("stage") + (won ? " COMPLETE" : "") + "  ·  " + ground, M, y - 84, bold, fit("LEVEL 12 COMPLETE  ·  " + ground, bold, 15, W - 2 * M), won ? LIME : 0xFFFFB09C);
+        }
+        text(c, b.get("score") + "  chasing " + b.get("target"), M, y - 56, semi, 19, won ? LIME : 0xFFFFB09C);
+        text(c, h, M - 2, y, bold, fit(h, bold, 60, W - 2 * M), WILLOW);
+        float e = para(c, b.get("detail"), M, y + 36, W - 2 * M, med, 17.5f, 25, MUTED, false);
+        if (level && stars.length() == 3) {
+            String[] say = {"Win the match", b.get("goal1"), b.get("goal2")};
+            for (int i = 0; i < 3; i++) {
+                boolean on = stars.charAt(i) == '1';
+                star(c, M + 13, e + 6 + i * 34, 13, on, false);
+                text(c, say[i], M + 38, e + 12 + i * 34, med, fit(say[i], med, 17, W - 2 * M - 40), on ? WILLOW : MUTED);
+            }
+        }
+        float by = H - 40 - 58;
+        button(c, "lobby", level ? "ALL LEVELS" : "CHANGE SETTINGS", M, by, W - 2 * M, 58, 0xFF14322D, WILLOW);
+        by -= 70;
+        boolean on = !next.isEmpty();
+        button(c, "again", won || !level ? "PLAY AGAIN" : "TRY AGAIN", M, by, W - 2 * M, 58, on ? 0xFF14322D : LIME, on ? WILLOW : INK);
+        if (on) {
+            by -= 76;
+            button(c, "onward", "NEXT LEVEL", M, by, W - 2 * M, 64, LIME, INK);
+            mid(c, "Next: " + name(next), W / 2, by - 14, semi, 16, LIME);
+        }
     }
 }

@@ -13,6 +13,22 @@ import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayDeque;
 
 public class Canvas {
+    /** When set, notes every piece of text on show: {text, box in pixels, letter size in pixels}. */
+    public static java.util.List<Object[]> harnessWords;
+
+    /** Something solid was drawn: words under it can no longer be read. */
+    private void cover(Shape s, float alpha) {
+        if (harnessWords != null && alpha > 0.8f) {
+            Shape o = s == null ? null : g.getTransform().createTransformedShape(s);
+            for (int i = harnessWords.size() - 1; i >= 0; i--) {
+                Rectangle2D b = (Rectangle2D) harnessWords.get(i)[1];
+                if (o == null || o.contains(b.getCenterX(), b.getCenterY())) {
+                    harnessWords.remove(i);
+                }
+            }
+        }
+    }
+
     final Graphics2D g;
     private final ArrayDeque<Object[]> stack = new ArrayDeque<Object[]>();
     private final int w, h;
@@ -80,6 +96,7 @@ public class Canvas {
     }
 
     public void drawColor(int c) {
+        cover(null, (c >>> 24) / 255f);
         AffineTransform t = g.getTransform();
         g.setTransform(new AffineTransform());
         g.setColor(new java.awt.Color(c, true));
@@ -96,6 +113,9 @@ public class Canvas {
             g.setColor(new java.awt.Color(p.color, true));
         }
         if (p.style != Paint.Style.STROKE) {
+            if (p.shader == null) {
+                cover(s, a);
+            }
             g.fill(s);
         }
         if (p.style != Paint.Style.FILL) {
@@ -148,7 +168,17 @@ public class Canvas {
             float m = p.measureText(t);
             x -= p.align == Paint.Align.CENTER ? m / 2 : m;
         }
-        draw(new java.awt.font.TextLayout(t, p.font(), Paint.FRC).getOutline(AffineTransform.getTranslateInstance(x, y)), p);
+        Shape s = new java.awt.font.TextLayout(t, p.font(), Paint.FRC).getOutline(AffineTransform.getTranslateInstance(x, y));
+        java.util.List<Object[]> words = harnessWords;
+        harnessWords = null;
+        draw(s, p);
+        harnessWords = words;
+        if (words != null && (p.color >>> 24) > 60) {
+            Rectangle2D b = g.getTransform().createTransformedShape(s).getBounds2D();
+            if (b.getWidth() > 0 && (g.getClipBounds() == null || g.getClip().intersects(s.getBounds2D()))) {
+                words.add(new Object[]{t, b, p.getTextSize() * (float) g.getTransform().getScaleY()});
+            }
+        }
     }
 
     public void drawBitmap(Bitmap b, Rect src, RectF d, Paint p) {

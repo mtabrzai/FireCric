@@ -55,7 +55,7 @@ public class MatchTest {
 
     /** One player, auto run. */
     static void one(long seed) {
-        Person p = join(0, seed, "Alice");
+        final Person p = join(0, seed, "Alice");
         p.brain.tap("set:overs:2");
         p.brain.tap("set:level:0");
         p.brain.tap("set:run:auto");
@@ -76,7 +76,12 @@ public class MatchTest {
         Check.that("R3", "almost every real swing reaches the ball in the game", n >= m.balls() - 2 && n > 3, n + " swings read in " + m.balls() + " balls");
         Check.that("R3", "timing on the TV agrees with the person's timing", t / Math.max(1, n) < 45, String.format("average %.0f ms from perfect (person's own error is about 20)", t / Math.max(1, n)));
         Check.that("R3", "the phone buzzes when bat meets ball", p.buzzed(Brain.BUZZ_HIT) + p.buzzed(Brain.BUZZ_EDGE) >= hit && hit > 0, p.buzzed(Brain.BUZZ_HIT) + " hits felt");
-        Person.nap(300);
+        Tv.wait(5, new Tv.Until() {
+            @Override
+            public boolean yes() {
+                return p.brain.get("screen").equals("FINISHED");
+            }
+        });
         Check.that("R6", "the phone shows the result", p.brain.get("screen").equals("FINISHED") && !p.brain.get("headline").isEmpty(), p.brain.get("headline"));
         p.brain.tap("again");
         boolean again = Tv.wait(3, new Tv.Until() {

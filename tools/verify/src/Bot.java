@@ -46,10 +46,7 @@ public class Bot {
         if (p == Match.Phase.DELIVERY && !decided) {
             decided = true;
             Delivery d = m.delivery();
-            float vis = m.difficulty() == 0 ? 1.34f : m.difficulty() == 1 ? 1.10f : 0.90f;
-            if (d.spin) {
-                vis += 0.24f;
-            }
+            float vis = m.visibleTime();
             swingAt = now + vis * 1000 + 70 + r.nextGaussian() * sigma;
             planned = pick(d, s.left ? -1 : 1);
             shown = false;
