@@ -17,6 +17,7 @@ public class Stills {
         Shots.target(w * ss, h * ss);
         long seed = Long.parseLong(a[4]);
         Match m = new Match(new Random(seed));
+        Shots.level(m);
         final RemoteBat rb = new RemoteBat();
         Scene s = new Scene(new AssetManager(new File("boundary/assets")), m, rb);
         s.init();

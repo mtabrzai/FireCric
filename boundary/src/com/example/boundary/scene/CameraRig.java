@@ -34,7 +34,7 @@ final class CameraRig {
                 want = ORBIT;
                 break;
             case FINISHED:
-                want = m.phaseTime() < 5f && m.won() ? HERO : ORBIT;
+                want = m.phaseTime() < 6f && m.won() ? HERO : ORBIT;
                 break;
             case READY:
             case RUNUP:

@@ -7,19 +7,27 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.opengl.GLES20;
+import android.util.Log;
 
 import com.example.boundary.game.BallPath;
 import com.example.boundary.game.Batter;
+import com.example.boundary.game.Delivery;
 import com.example.boundary.game.Field;
 import com.example.boundary.game.Fielder;
+import com.example.boundary.game.Level;
 import com.example.boundary.game.Match;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 /** Draws the whole ground for the current state of the match. All calls on the GL thread. */
 public final class Scene {
@@ -34,8 +42,14 @@ public final class Scene {
     private final Map<String, Model> models = new HashMap<String, Model>();
     private Model ball, stump, bail;
 
-    private int skin, decal, shadow, stat, crowd, ground, pitch, fx;
-    private int tGround, tGrass, tPitch, tCrowd, tSky, tBoards, tStand, tFx, tWhite, tBall, tScreen, tNumbers;
+    private int skin, decal, shadow, stat, crowd, ground, pitch, fx, cut;
+    private int tGrass, tPitch, tCrowd, tBoards, tStand, tFx, tWhite, tBall, tScreen, tNumbers;
+    /** The ground on screen, its own pictures, and the journey to the next one. */
+    private Look look, wanted;
+    private double wantedSince;
+    private Sprites sprites;
+    private final Map<String, Integer> local = new HashMap<String, Integer>();
+    private volatile Trip trip;
     private final int[] tName = new int[2];
     private final String[] nameKey = {"", ""};
     private String screenKey = "";
@@ -52,6 +66,8 @@ public final class Scene {
     private boolean ready;
     /** 0 = low detail, 1 = normal. Dropped automatically on slow hardware. */
     public volatile int quality = 1;
+    /** Whether to show where the ball will land. */
+    public boolean marks = true;
     /** A fixed camera {eye xyz, target xyz, fov} for taking stills; null for the live director. */
     public float[] still;
 
@@ -61,7 +77,7 @@ public final class Scene {
     private final Rig.Pose pose = new Rig.Pose(), pose2 = new Rig.Pose();
     private final float[] v3 = new float[3];
     private final Random rnd = new Random(3);
-    private final float[][] sparks = new float[260][10]; // x y z vx vy vz life max size kind(colour index)
+    private final float[][] sparks = new float[900][10]; // x y z vx vy vz life max size kind(colour index)
     private int sparkAt;
     private float strikerRun, spin;
     private float ballHandX, ballHandY, ballHandZ;
@@ -81,9 +97,6 @@ public final class Scene {
     private static final float[] BATTING = pal(
             0x1B57E6, 0xD7FF67, 0x0F36A6, 0x1846C4, 0xD7FF67, 0x0C2A70, 0xB07A55, 0x1C1310, 0x8A4B3C, 0xF2F2EA, 0x1B57E6, 0x20262C,
             0x123C9E, 0xD7FF67, 0x14181C, 0xF4F4F4, 0xD7FF67, 0x5A6066, 0xA6ACB2, 0xA6ACB2, 0xA6ACB2, 0xE8E6E0, 0x22140C, 0x181818);
-    private static final float[] FIELDING = pal(
-            0xD9282F, 0xFFC93C, 0x9C1620, 0x1C2038, 0xFFC93C, 0x101326, 0xB07A55, 0x1C1310, 0x8A4B3C, 0xF0EEE4, 0xD9282F, 0x1C2038,
-            0xC01F28, 0xFFC93C, 0x601018, 0xF4F4F4, 0xD9282F, 0x5A6066, 0xA6ACB2, 0xA6ACB2, 0xA6ACB2, 0xE8E6E0, 0x22140C, 0x181818);
     private static final float[] UMPIRE = pal(
             0xEDEDE6, 0xEDEDE6, 0xD0D0C8, 0x20242C, 0x20242C, 0x14171C, 0xA8734F, 0x3A3430, 0x8A4B3C, 0xF0EEE4, 0x20242C, 0x20242C,
             0xF2EFE2, 0x20242C, 0xC8C4B4, 0x24282E, 0x24282E, 0x14171C, 0xA6ACB2, 0xA6ACB2, 0xA6ACB2, 0xE8E6E0, 0x22140C, 0x181818);
@@ -93,7 +106,7 @@ public final class Scene {
     private static final int[] SKINS = {0xB07A55, 0x8E5D3F, 0xC68F6A, 0x6E452C, 0xA36C49, 0xD6A27E, 0x7F5136, 0xB98260, 0x5C3A26, 0xC08A63, 0x97663F};
     private final float[] palette = new float[72];
 
-    private static float[] pal(int... c) {
+    static float[] pal(int... c) {
         float[] o = new float[72];
         for (int i = 0; i < 24; i++) {
             o[i * 3] = (c[i] >> 16 & 255) / 255f;
@@ -126,6 +139,7 @@ public final class Scene {
     public void init() throws IOException {
         ready = false;
         models.clear();
+        locs.clear();                            // a new surface means new programs
         String[] sk = {"aPos", "aNrm", "aBone", "aWgt", "aUv"};
         String[] st = {"aPos", "aCol", "aUv"};
         skin = need(Gl.program(Shaders.SKIN_VS, Shaders.SKIN_FS, sk), "skin");
@@ -136,6 +150,7 @@ public final class Scene {
         crowd = need(Gl.program(Shaders.CROWD_VS, Shaders.CROWD_FS, st), "crowd");
         ground = need(Gl.program(Shaders.GROUND_VS, Shaders.GROUND_FS, st), "ground");
         fx = need(Gl.program(Shaders.FX_VS, Shaders.FX_FS, st), "fx");
+        cut = need(Gl.program(Shaders.STATIC_VS, Shaders.CUT_FS, st), "cut");
 
         rig = new Rig(assets.open("models/skeleton.bin"), assets.open("models/anims.bin"));
         for (String n : new String[]{"batsman0", "batsman1", "batsman2", "fielder0", "fielder1", "fielder2", "bowler0", "keeper0", "keeper1", "umpire1", "bat"}) {
@@ -146,12 +161,9 @@ public final class Scene {
         ball = Model.sphere(1f, 20, 14, 6);
         stump = Model.post(0.019f, 0f, 0.711f, 10, 4);
         bail = Model.post(0.0115f, -0.055f, 0.055f, 8, 4);
-        stadium = new Stadium();
-        tGround = load("tex/ground.jpg", false, true, quality == 0 ? 2 : 1);
         tGrass = load("tex/grass.jpg", true, true, 1);
         tPitch = load("tex/pitch.png", false, true, 1);
         tCrowd = load("tex/crowd.png", true, true, 1);
-        tSky = load("tex/sky.jpg", true, false, 1);
         tBoards = load("tex/boards.jpg", true, true, 1);
         tStand = load("tex/stand.jpg", true, true, 1);
         tFx = load("tex/fx.png", false, true, 1);
@@ -161,8 +173,19 @@ public final class Scene {
         tBall = Gl.texture(ballArt(), true, true);
         b.eraseColor(0xFFFFFFFF);
         tWhiteFull = Gl.texture(b, true, false);
-        tNumbers = Gl.texture(numbers(), false, true);
-        tScreen = Gl.texture(screenArt(), false, true);
+        int[] max = new int[1];
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, max, 0);
+        widest = max[0];
+        sprites = Sprites.read(assets.open("tex/sprites.txt"));
+        if (trip != null) {
+            trip.cancelled = true;
+        }
+        trip = null;
+        look = null;
+        stadium = null;
+        local.clear();                           // the old ones went with the old surface
+        tNumbers = tScreen = 0;
+        settle();
         for (int i = 0; i < 2; i++) {
             tName[i] = Gl.texture(shirt("", 0), false, true);
             nameKey[i] = "";
@@ -174,6 +197,7 @@ public final class Scene {
     }
 
     private int tWhiteFull;
+    private int widest = 2048;           // the largest picture this graphics chip takes
 
     private static int need(int p, String what) throws IOException {
         if (p == 0) {
@@ -183,6 +207,10 @@ public final class Scene {
     }
 
     private int load(String path, boolean repeat, boolean mips, int shrink) throws IOException {
+        return Gl.texture(decode(path, shrink), repeat, mips);
+    }
+
+    private Gl.Pixels decode(String path, int shrink) throws IOException {
         InputStream in = assets.open(path);
         try {
             BitmapFactory.Options o = new BitmapFactory.Options();
@@ -194,12 +222,167 @@ public final class Scene {
             if (b == null) {
                 throw new IOException("cannot decode " + path);
             }
-            int t = Gl.texture(b, repeat, mips);
+            Gl.Pixels p = Gl.pixels(b);
             b.recycle();
-            return t;
+            return p;
         } finally {
             in.close();
         }
+    }
+
+    // =====================================================================
+    // Going from one ground to the next
+    // =====================================================================
+    /** Pictures this ground needs that are not loaded yet. */
+    private List<String> missing(Look to) {
+        List<String> l = new ArrayList<String>();
+        String[] all = {to.sky, to.turf, to.sheet, to.trees ? "trees" : ""};
+        for (String n : all) {
+            if (!n.isEmpty() && !local.containsKey(n)) {
+                l.add(n);
+            }
+        }
+        return l;
+    }
+
+    private Gl.Pixels picture(String name) throws IOException {
+        boolean photo = name.startsWith("sky") || name.startsWith("ground");
+        boolean sky = name.startsWith("sky");
+        Gl.Pixels p = decode("tex/" + name + (photo ? ".jpg" : ".png"), sky && widest < 4096 || !sky && quality == 0 ? 2 : 1);
+        p.name = name;
+        return p;
+    }
+
+    private static int keep(Gl.Pixels p) {
+        boolean sky = p.name.startsWith("sky");
+        return Gl.texture(p, !p.name.startsWith("ground"), !sky);
+    }
+
+    /** Builds and decodes the next ground in the background, one picture at a time, to keep memory low. */
+    private final class Trip extends Thread {
+        final Look to;
+        final List<String> need;
+        final Map<String, Integer> got = new HashMap<String, Integer>();
+        final BlockingQueue<Gl.Pixels> ready = new ArrayBlockingQueue<Gl.Pixels>(1);
+        volatile Stadium built;
+        volatile boolean cancelled, failed;
+
+        Trip(Look to) {
+            super("boundary-ground");
+            this.to = to;
+            need = missing(to);
+            setPriority(Thread.NORM_PRIORITY - 1);
+        }
+
+        @Override
+        public void run() {
+            try {
+                Stadium s = new Stadium(to, sprites);
+                for (String n : need) {
+                    Gl.Pixels p = picture(n);
+                    while (!cancelled && !ready.offer(p, 100, TimeUnit.MILLISECONDS)) {
+                        // the drawing thread takes one a frame
+                    }
+                    if (cancelled) {
+                        return;
+                    }
+                }
+                built = s;
+            } catch (Throwable t) {
+                Log.w("Boundary", "ground " + to.number, t);
+                failed = true;
+            }
+        }
+    }
+
+    /** True while the ground for the chosen match is still on its way. */
+    public boolean arriving() {
+        Look l = look;
+        return l == null || l != Look.of(match.level()) && l != stuck;
+    }
+
+    private Look stuck;              // a ground that could not be loaded: play on where we are
+
+    /** Moves on towards the chosen ground; call once a frame. */
+    private void travel(double now) {
+        Look want = Look.of(match.level());
+        if (trip == null) {
+            if (want == look || want == stuck) {
+                return;
+            }
+            if (want != wanted) {
+                wanted = want;
+                wantedSince = now;
+            }
+            if (match.phase() == Match.Phase.LOBBY && now - wantedSince < 250) {
+                return;                       // still flicking through the menu
+            }
+            trip = new Trip(want);
+            trip.start();
+            return;
+        }
+        Trip t = trip;
+        if (t.to != want || t.failed) {
+            t.cancelled = true;
+            for (int id : t.got.values()) {
+                GLES20.glDeleteTextures(1, new int[]{id}, 0);
+            }
+            if (t.failed) {
+                stuck = t.to;
+            }
+            trip = null;
+            return;
+        }
+        Gl.Pixels p = t.ready.poll();
+        if (p != null) {
+            t.got.put(p.name, keep(p));
+        } else if (t.built != null && t.got.size() == t.need.size()) {
+            local.putAll(t.got);
+            trip = null;
+            arrive(t.to, t.built);
+        }
+    }
+
+    /** The app is closing: stops fetching. */
+    public void close() {
+        Trip t = trip;
+        if (t != null) {
+            t.cancelled = true;
+        }
+    }
+
+    /** Loads the ground for the chosen match at once. */
+    public void settle() throws IOException {
+        Look want = Look.of(match.level());
+        if (want == look) {
+            return;
+        }
+        for (String n : missing(want)) {
+            local.put(n, keep(picture(n)));
+        }
+        arrive(want, new Stadium(want, sprites));
+    }
+
+    private void arrive(Look l, Stadium s) {
+        s.upload();
+        if (stadium != null) {
+            stadium.release();
+        }
+        stadium = s;
+        look = l;
+        sweep();
+        for (String n : new ArrayList<String>(local.keySet())) {
+            if (!n.equals(l.sky) && !n.equals(l.turf) && !n.equals(l.sheet) && !(l.trees && n.equals("trees"))) {
+                GLES20.glDeleteTextures(1, new int[]{local.remove(n)}, 0);
+            }
+        }
+        if (tNumbers == 0) {
+            tNumbers = Gl.texture(numbers(), false, true);
+            tScreen = Gl.texture(screenArt(), false, true);
+        } else {
+            Gl.upload(tNumbers, numbers(), false, true);
+        }
+        screenKey = "";
     }
 
     public void resize(int width, int height) {
@@ -249,10 +432,10 @@ public final class Scene {
         for (int i = 0; i < 16; i++) {
             float x = (i % 4) * 128, y = (i / 4) * 128;
             int n = i < 11 ? t[i].number : extra[i - 11];
-            p.setColor(0xFFFFFFFF);
-            p.setTextSize(17f);
-            c.drawText("RIVALS", x + 64, y + 36, p);
-            p.setColor(0xFFFFC93C);
+            p.setColor(look.nameColour());
+            p.setTextSize(look.rival.length() > 8 ? 15f : 17f);
+            c.drawText(look.rival, x + 64, y + 36, p);
+            p.setColor(look.numberColour());
             p.setTextSize(66f);
             c.drawText(String.valueOf(n), x + 64, y + 98, p);
         }
@@ -283,8 +466,23 @@ public final class Scene {
         p.setTypeface(bold());
         String s = match.phase() == Match.Phase.DEAD ? match.lastSymbol() : "";
         boolean four = s.equals("4"), six = s.equals("6"), out = s.equals("W");
-        c.drawColor(four || six ? 0xFFD7FF67 : out ? 0xFFFF6A4A : 0xFF071C1A);
         p.setTextAlign(Paint.Align.CENTER);
+        if (look.venue == Level.VILLAGE) {                 // painted numbers hung on a black board
+            c.drawColor(0xFF151A1A);
+            String[] l = {"RUNS", "WKTS", match.target() == 0 ? "" : "TO WIN"};
+            String[] n = {String.valueOf(match.runs()), String.valueOf(match.wickets()), match.target() == 0 ? "" : String.valueOf(match.needed())};
+            for (int i = 0; i < 3; i++) {
+                float x = 92 + i * 164;
+                p.setColor(0xFFE9E4D2);
+                p.setTextSize(34f);
+                c.drawText(l[i], x, 58, p);
+                p.setColor(four || six ? 0xFFD7FF67 : out ? 0xFFFF7A59 : 0xFFF6F4E6);
+                p.setTextSize(n[i].length() > 2 ? 96f : 128f);
+                c.drawText(n[i], x, 192, p);
+            }
+            return b;
+        }
+        c.drawColor(four || six ? 0xFFD7FF67 : out ? 0xFFFF6A4A : 0xFF071C1A);
         if (four || six || out) {
             p.setColor(0xFF061614);
             p.setTextSize(170f);
@@ -348,7 +546,13 @@ public final class Scene {
 
     /** Reacts to a match event; call for every event drained from the match. */
     public synchronized void event(Match.Ev e) {
+        if (look == null) {
+            return;                                  // no 3D on this device
+        }
         switch (e.type) {
+            case Match.EV_START:
+                sweep();
+                break;
             case Match.EV_BOUNCE: {
                 float x = match.delivery().pitchX, z = match.delivery().pitchZ;
                 for (int i = 0; i < 9; i++) {
@@ -379,14 +583,17 @@ public final class Scene {
                 break;
             case Match.EV_SIX:
                 loud = 0.96f;
-                for (int i = 0; i < 6; i++) {
+                for (int i = 0; i < (look.floodlit && look.venue >= Level.CITY ? 6 : 0); i++) {
                     float a = rnd.nextFloat() * 6.28f;
                     burst((float) Math.sin(a) * 96f, 52f + 14f * rnd.nextFloat(), (float) Math.cos(a) * 96f, i % 3);
                 }
                 break;
             case Match.EV_WIN:
-                loud = 1f;
-                for (int i = 0; i < 9; i++) {
+                loud = 0.98f;
+                for (int i = 0; i < 260; i++) {            // paper raining down on the batters
+                    paper(1f + 5.5f * rnd.nextFloat());
+                }
+                for (int i = 0; i < (look.floodlit ? 9 : 0); i++) {
                     float a = rnd.nextFloat() * 6.28f;
                     burst((float) Math.sin(a) * 90f, 50f + 18f * rnd.nextFloat(), (float) Math.cos(a) * 90f, i % 3);
                 }
@@ -407,6 +614,13 @@ public final class Scene {
         }
     }
 
+    /** Clears away sparks and paper left over from the last match. */
+    private synchronized void sweep() {
+        for (float[] s : sparks) {
+            s[6] = 0f;
+        }
+    }
+
     private void burst(float x, float y, float z, int c) {
         for (int i = 0; i < 22; i++) {
             double a = rnd.nextDouble() * Math.PI * 2, b = Math.acos(r());
@@ -418,7 +632,8 @@ public final class Scene {
 
     private static final float[][] KIND = { // r g b a, channel, gravity, additive
             {1f, .96f, .72f, 1f, 0, 0f}, {.80f, .68f, .46f, .55f, 1, -.2f}, {.95f, 1f, .60f, .9f, 2, 0f}, {.45f, .72f, .35f, .4f, 1, -.3f},
-            {1f, .45f, .30f, 1f, 0, -5f}, {.84f, 1f, .40f, 1f, 0, -4f}, {.45f, .70f, 1f, 1f, 0, -4f}, {1f, .62f, .35f, 1f, 0, -4f}};
+            {1f, .45f, .30f, 1f, 0, -5f}, {.84f, 1f, .40f, 1f, 0, -4f}, {.45f, .70f, 1f, 1f, 0, -4f}, {1f, .62f, .35f, 1f, 0, -4f},
+            {.84f, 1f, .40f, 2f, 3, 0f}, {1f, .48f, .35f, 2f, 3, 0f}, {.36f, .56f, 1f, 2f, 3, 0f}, {1f, .80f, .26f, 2f, 3, 0f}};
 
     private void quad(float x, float y, float z, float s, float r, float g, float b, float a) {
         if (fxCount >= 700) {
@@ -481,6 +696,7 @@ public final class Scene {
             dt = 0f;
         }
         clock += dt;
+        travel(nowMs);
         Match.Phase ph = match.phase();
         float calm = ph == Match.Phase.DELIVERY ? 0.10f : ph == Match.Phase.LOBBY ? 0.05f : 0.07f;
         loud += (calm - loud) * M4.ease(dt, 1.9f);
@@ -499,7 +715,7 @@ public final class Scene {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthFunc(GLES20.GL_LEQUAL);
         GLES20.glDepthMask(true);
-        GLES20.glClearColor(0.05f, 0.07f, 0.14f, 1f);
+        GLES20.glClearColor(look.haze[0], look.haze[1], look.haze[2], 1f);
         GLES20.glClearStencil(0);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT | GLES20.GL_STENCIL_BUFFER_BIT);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
@@ -611,7 +827,7 @@ public final class Scene {
             boolean quick = clip.startsWith("bowl") || clip.startsWith("dive") || clip.startsWith("catch") || clip.startsWith("pickup") || clip.startsWith("throw");
             Rig.Pose o = animate(g, clip, t, dt, quick ? 0.14f : 0.24f);
             String body = f.keeper ? "keeper0" : f.bowler ? "bowler0" : "fielder0";
-            Person p = add(body, f.keeper ? "keeper1" : "fielder1", FIELDING, f.bowler ? m.bowlerNumber() : f.number, o, f.yaw, f.x, f.z);
+            Person p = add(body, f.keeper ? "keeper1" : "fielder1", look.kit, f.bowler ? m.bowlerNumber() : f.number, o, f.yaw, f.x, f.z);
             p.decalTex = tNumbers;
             p.cell = f.bowler ? bowlerCell() : i;
             // where the ball sits if this man has it
@@ -775,10 +991,15 @@ public final class Scene {
         GLES20.glUniformMatrix4fv(u(prog, "uVP"), 1, false, vp, 0);
         GLES20.glUniform3f(u(prog, "uEye"), cam.ex, cam.ey, cam.ez);
         GLES20.glUniform4f(u(prog, "uUv"), 1f, 1f, 0f, 0f);
-        // floodlights: two behind the camera, two behind the bowler
-        GLES20.glUniform4f(u(prog, "uLit"), 0.92f, 0.44f, 0.80f, 0.62f);
-        GLES20.glUniform3f(u(prog, "uSky"), 0.27f, 0.32f, 0.44f);
-        GLES20.glUniform3f(u(prog, "uGnd"), 0.10f, 0.17f, 0.09f);
+        // floodlights: two behind the camera, two behind the bowler; by day the sun is one of them
+        GLES20.glUniform4f(u(prog, "uLit"), look.lit[0], look.lit[1], look.lit[2], look.lit[3]);
+        three(prog, "uSun", look.sun);
+        three(prog, "uSky", look.skyTone);
+        three(prog, "uGnd", look.groundTone);
+    }
+
+    private void three(int prog, String name, float[] v) {
+        GLES20.glUniform3f(u(prog, name), v[0], v[1], v[2]);
     }
 
     private static float detail(float dist, float fov) {
@@ -842,20 +1063,18 @@ public final class Scene {
         GLES20.glDisable(GLES20.GL_POLYGON_OFFSET_FILL);
     }
 
-    private static final float[][] RAYS = {{0.93f, 0.93f, .30f}, {-0.93f, -0.93f, .26f}, {0.93f, -0.93f, .20f}, {-0.93f, 0.93f, .15f}};
-
-    /** The four crossed shadows every floodlit player casts. */
+    /** One shadow from the sun, or the four crossed ones every floodlit player casts. */
     private void drawShadows() {
         GLES20.glUseProgram(shadow);
         GLES20.glUniformMatrix4fv(u(shadow, "uVP"), 1, false, vp, 0);
         GLES20.glEnable(GLES20.GL_STENCIL_TEST);
         GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_REPLACE);
-        int n = quality == 0 ? 2 : 4;
+        int n = Math.min(quality == 0 ? 2 : 4, look.rays.length);
         for (int l = 0; l < n; l++) {
-            float[] r = RAYS[l];
+            float[] r = look.rays[l];
             GLES20.glStencilFunc(GLES20.GL_NOTEQUAL, l + 1, 0xFF);
             GLES20.glUniform3f(u(shadow, "uRay"), r[0], 1f, r[1]);
-            GLES20.glUniform4f(u(shadow, "uCol"), 0.01f, 0.05f, 0.04f, r[2]);
+            GLES20.glUniform4f(u(shadow, "uCol"), 0.01f, 0.05f, look.floodlit ? 0.04f : 0.07f, r[2]);
             for (int i = 0; i < people; i++) {
                 Person p = crew[i];
                 if (l > 1 && p.dist > 45f) {
@@ -1011,68 +1230,87 @@ public final class Scene {
     }
 
     // --------------------------------------------------------------- the ground
-    private static final float FR = 0.105f, FG = 0.125f, FB = 0.215f;
-
     private void drawGround() {
         GLES20.glUseProgram(ground);
         GLES20.glUniformMatrix4fv(u(ground, "uVP"), 1, false, vp, 0);
         GLES20.glUniform3f(u(ground, "uEye"), cam.ex, cam.ey, cam.ez);
-        GLES20.glUniform3f(u(ground, "uFog"), 0.10f, 0.17f, 0.18f);
-        GLES20.glUniform1f(u(ground, "uHaze"), 0.0022f);
-        GLES20.glUniform1f(u(ground, "uLum"), 1.02f);
+        three(ground, "uFog", look.haze);
+        GLES20.glUniform1f(u(ground, "uHaze"), look.thick * (look.venue >= Level.CITY ? 0.55f : 0.8f));
+        three(ground, "uTint", look.turfTone);
         GLES20.glUniform1i(u(ground, "uTex"), 0);
         GLES20.glUniform1i(u(ground, "uDet"), 1);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tGrass);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tGround);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, local.get(look.turf));
         stadium.ground.draw();
     }
 
-    private void useStatic(int prog, float glow, float haze) {
+    private static final float[] PLAIN = {1f, 1f, 1f};
+
+    private void useStatic(int prog, float glow, float haze, float[] tint) {
         GLES20.glUseProgram(prog);
         GLES20.glUniformMatrix4fv(u(prog, "uVP"), 1, false, vp, 0);
         GLES20.glUniform3f(u(prog, "uEye"), cam.ex, cam.ey, cam.ez);
-        GLES20.glUniform3f(u(prog, "uFog"), FR, FG, FB);
+        three(prog, "uFog", look.haze);
+        three(prog, "uTint", tint);
         GLES20.glUniform1f(u(prog, "uHaze"), haze);
         GLES20.glUniform1f(u(prog, "uGlow"), glow);
         GLES20.glUniform4f(u(prog, "uUv"), 1f, 1f, 0f, 0f);
     }
 
     private void drawStatics() {
-        useStatic(stat, 0f, 0.0030f);
+        useStatic(stat, 0f, look.thick, look.turfTone);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tGrass);
+        stadium.land.draw();
+        three(stat, "uTint", look.stand);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tWhiteFull);
         stadium.plain.draw();
         stadium.rope.draw();
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tStand);
         stadium.seats.draw();
-        GLES20.glUniform1f(u(stat, "uGlow"), 0.25f);
+        GLES20.glUniform1f(u(stat, "uGlow"), look.venue == Level.VILLAGE ? 0f : 0.25f);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tScreen);
         stadium.screens.draw();
-        // LED boards slide along and swap artwork every few seconds
+        // LED boards slide along and swap artwork every few seconds; a town's are only painted
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tBoards);
-        float row = (int) (clock / 9f) % 2 * 0.5f;
-        GLES20.glUniform4f(u(stat, "uUv"), 1f, 1f, clock * 0.012f, row);
-        GLES20.glUniform1f(u(stat, "uGlow"), 0.12f);
+        boolean led = look.venue >= Level.CITY;
+        float row = led ? (int) (clock / 9f) % 2 * 0.5f : 0f;
+        GLES20.glUniform4f(u(stat, "uUv"), 1f, 1f, led ? clock * 0.012f : 0f, row);
+        GLES20.glUniform1f(u(stat, "uGlow"), led ? 0.12f : 0f);
         stadium.boards.draw();
 
         GLES20.glUseProgram(crowd);
         GLES20.glUniformMatrix4fv(u(crowd, "uVP"), 1, false, vp, 0);
         GLES20.glUniform3f(u(crowd, "uEye"), cam.ex, cam.ey, cam.ez);
-        GLES20.glUniform3f(u(crowd, "uFog"), FR, FG, FB);
-        GLES20.glUniform1f(u(crowd, "uHaze"), 0.0026f);
+        three(crowd, "uFog", look.haze);
+        three(crowd, "uTint", look.crowd);
+        GLES20.glUniform1f(u(crowd, "uHaze"), look.thick * 0.87f);
         GLES20.glUniform1f(u(crowd, "uTime"), clock % 600f);
         GLES20.glUniform1f(u(crowd, "uLoud"), loud);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tCrowd);
         stadium.crowd.draw();
 
-        useStatic(stat, 0f, 0f);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tSky);
+        useStatic(cut, 0f, look.thick * (look.light == Level.NIGHT ? 0.25f : 1f), look.props);
+        if (!look.sheet.isEmpty()) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, local.get(look.sheet));
+            stadium.props.draw();
+        }
+        if (look.trees) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, local.get("trees"));
+            if (look.light == Level.DUSK) {
+                GLES20.glUniform3f(u(cut, "uTint"), 0.46f, 0.50f, 0.62f);
+            }
+            stadium.trees.draw();
+        }
+
+        useStatic(stat, 0f, 0f, PLAIN);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, local.get(look.sky));
         stadium.sky.draw();
     }
 
     private void drawPitch() {
-        useStatic(pitch, 0.04f, 0.0022f);
+        useStatic(pitch, 0f, look.thick * 0.7f, look.pitchTone);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tPitch);
         GLES20.glEnable(GLES20.GL_POLYGON_OFFSET_FILL);
         GLES20.glPolygonOffset(-1f, -2f);
@@ -1100,13 +1338,23 @@ public final class Scene {
             float pulse = 0.7f + 0.3f * (float) Math.sin(clock * 9f);
             flat(lx, lz, 1.25f * pulse, 0.85f, 0.84f, 1f, 0.40f, 2);
         }
+        if (marks && ph == Match.Phase.DELIVERY && !m.ballBounced() && m.approach() < 0.98f) {
+            landing(m);
+        }
         // glow of the lamps, brightest when they face the camera
         for (float[] l : stadium.lamps) {
             float d = M4.len(l[0] - cam.ex, l[1] - cam.ey, l[2] - cam.ez);
             quad(l[0] - (l[0] - cam.ex) / d * 4f, l[1] - (l[1] - cam.ey) / d * 4f, l[2] - (l[2] - cam.ez) / d * 4f, l[3], 0.86f, 0.93f, 1f, l[3] > 20f ? 0.62f : 0.42f);
         }
+        if (ph == Match.Phase.FINISHED && m.won() && m.phaseTime() < 16f) {
+            party(m, dt);
+        }
+        flushFx(0, true);
+        if (look.number > 10) {
+            beams();
+        }
         // camera flashes in the crowd, more of them when something happens
-        int n = 2 + (int) (26 * loud);
+        int n = !look.floodlit ? 0 : 2 + (int) (26 * loud);
         for (int i = 0; i < n; i++) {
             if (rnd.nextFloat() < 0.10f) {
                 float[] f = stadium.flashes[rnd.nextInt(stadium.flashes.length)];
@@ -1114,15 +1362,24 @@ public final class Scene {
             }
         }
         flushFx(0, true);
-        int[] order = {1, 2, 0};
+        if (look.light == Level.NIGHT) {                   // phones held up in the stands
+            for (int i = 0; i < stadium.flashes.length; i++) {
+                float[] f = stadium.flashes[i];
+                float on = 0.5f + 0.5f * (float) Math.sin(clock * (0.6f + i % 7 * 0.13f) + i * 2.4f);
+                quad(f[0], f[1], f[2], 0.75f, 0.90f, 0.95f, 1f, on);
+            }
+        }
+        flushFx(0, true);
+        int[] order = {1, 3, 2, 0};
         for (int ch : order) {
             for (float[] s : sparks) {
                 if (s[6] <= 0f || (int) KIND[(int) s[9]][4] != ch) {
                     continue;
                 }
                 float[] k = KIND[(int) s[9]];
-                float q = s[6] / s[7];
-                float size = ch == 0 ? s[8] * (0.4f + 0.6f * q) : s[8] * (1.6f - q);
+                float q = s[6] / s[7] * M4.clamp(M4.len(s[0] - cam.ex, s[1] - cam.ey, s[2] - cam.ez) - 2f, 0f, 1f);   // not against the lens
+                // paper turns as it falls, so it flickers between broad and thin
+                float size = ch == 3 ? s[8] * (0.55f + 0.45f * (float) Math.sin(s[6] * 11f + s[8] * 900f)) : ch == 0 ? s[8] * (0.4f + 0.6f * q) : s[8] * (1.6f - q);
                 quad(s[0], s[1], s[2], size, k[0], k[1], k[2], k[3] * q);
                 s[4] += k[5] * dt;
                 s[0] += s[3] * dt;
@@ -1130,8 +1387,77 @@ public final class Scene {
                 s[2] += s[5] * dt;
                 s[6] -= dt;
             }
-            flushFx(ch, ch != 1);
+            flushFx(ch, ch != 1 && ch != 3);
         }
+    }
+
+    /** Shows where the ball will land, closing in as it gets there; a full toss is marked in the air by the bat. */
+    private void landing(Match m) {
+        Delivery d = m.delivery();
+        float q = M4.clamp(d.bounces ? m.releaseClock() / Math.max(0.05f, d.path.firstBounce * BallPath.DT) : m.approach(), 0f, 1f);
+        float a = M4.ss(0.03f, 0.16f, q), s = 0.26f + 0.50f * (1f - q) * (1f - q);
+        if (d.bounces) {
+            flat(d.pitchX, d.pitchZ, s * 1.7f, a * 0.42f, 0.02f, 0.05f, 0.03f, 3);
+            flat(d.pitchX, d.pitchZ, s, a, 0.90f, 1f, 0.30f, 2);
+            flat(d.pitchX, d.pitchZ, 0.24f, a, 0.90f, 1f, 0.30f, 2);
+            flat(d.pitchX, d.pitchZ, 0.12f, a, 1f, 1f, 0.80f, 3);
+        } else {
+            quad(d.batX, d.batY, Delivery.BAT_Z, s * 0.8f, 1f, 0.80f, 0.24f, a);
+            flushFx(2, false);
+            quad(d.batX, d.batY, Delivery.BAT_Z, 0.05f, 1f, 0.90f, 0.60f, a);
+            flushFx(3, false);
+        }
+    }
+
+    private float nextPaper, nextRocket;
+
+    /** One piece, round the winning batter and behind him, where the camera looks. */
+    private void paper(float y) {
+        Batter b = match.striker();
+        spark(b.x + r() * 4.8f, y, b.z - 1.5f + 8.5f * rnd.nextFloat(), r() * .5f, -0.9f - 0.6f * rnd.nextFloat(), r() * .4f, 2.5f + y / 1.4f,
+                .026f + .016f * rnd.nextFloat(), 8 + rnd.nextInt(4));
+    }
+
+    /** Paper keeps falling after a win; the champions get fireworks too. */
+    private void party(Match m, float dt) {
+        boolean top = m.level() != null && m.level().last();
+        nextPaper -= dt;
+        nextRocket -= dt;
+        for (int i = 0; i < 6 && nextPaper <= 0f; i++) {
+            paper(5f + 1.5f * rnd.nextFloat());
+            nextPaper += top ? 0.018f : 0.030f;
+        }
+        nextPaper = Math.max(-0.05f, nextPaper);
+        if (top && nextRocket <= 0f) {
+            float a = rnd.nextFloat() * 6.28f;
+            burst((float) Math.sin(a) * 96f, 52f + 22f * rnd.nextFloat(), (float) Math.cos(a) * 96f, rnd.nextInt(3));
+            nextRocket = 0.45f;
+        }
+    }
+
+    /** Searchlights sweeping the sky above the biggest nights. */
+    private void beams() {
+        for (int i = 0; i < 8; i++) {
+            float a = i * 0.785f + 0.39f, t = clock * 0.23f + i * 1.7f;
+            float x = (float) Math.sin(a) * 104f, y = 50f, z = (float) -Math.cos(a) * 104f;
+            float lean = 0.42f * (float) Math.sin(t), turn = a + 0.8f * (float) Math.sin(t * 0.7f + 1f);
+            float dx = (float) Math.sin(turn) * lean, dz = (float) -Math.cos(turn) * lean, len = 95f;
+            float ex = x + dx * len, ey = y + len * 0.9f, ez = z + dz * len;
+            // widened across the line of sight
+            float vx = x - cam.ex, vz = z - cam.ez, l = Math.max(1f, (float) Math.sqrt(vx * vx + vz * vz));
+            float px = -vz / l, pz = vx / l, w0 = 0.8f, w1 = 10f;
+            boolean gold = look.number == 12;
+            int r = 255, g = gold ? 226 : 150, b = gold ? 170 : 110;
+            float[][] v = {{x - px * w0, y, z - pz * w0, 70}, {x + px * w0, y, z + pz * w0, 70}, {ex + px * w1, ey, ez + pz * w1, 0}, {ex - px * w1, ey, ez - pz * w1, 0}};
+            int[] idx = {0, 1, 2, 0, 2, 3};
+            for (int k : idx) {
+                fxData.putFloat(v[k][0]).putFloat(v[k][1]).putFloat(v[k][2]);
+                fxData.put((byte) r).put((byte) g).put((byte) b).put((byte) (int) v[k][3]);
+                fxData.putFloat(k == 0 || k == 3 ? 0.02f : 0.98f).putFloat(0.5f);        // soft at both sides
+            }
+            fxCount++;
+        }
+        flushFx(3, true);
     }
 
     /** A sprite lying on the turf. */
@@ -1149,6 +1475,12 @@ public final class Scene {
         }
         fxCount++;
         flushFx(channel, false);
+    }
+
+    /** Where a point on the ground is in the picture: 0..1 across and down. */
+    public float[] onScreen(float x, float y, float z) {
+        float k = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
+        return new float[]{0.5f + 0.5f * (vp[0] * x + vp[4] * y + vp[8] * z + vp[12]) / k, 0.5f - 0.5f * (vp[1] * x + vp[5] * y + vp[9] * z + vp[13]) / k};
     }
 
     public CameraInfo camera() {
